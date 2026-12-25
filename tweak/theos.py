@@ -33,6 +33,11 @@ SKIPPED = (
 )
 # What it gets wrong and Encore16.dylib and Encore17.dylib have right (Iterators.swift), each with its async function pointer:
 PASSED_ON = ('_$sScs8IteratorV4next9isolationxSgScA_pSgYi_tYaq_YKF', '_$sScg8IteratorV4next9isolationxSgScA_pSgYi_tYaq_YKF')
+# popoverTip(any Tip?, ...) of iOS 18, with arrowEdge an Edge or an Edge?: what EncoreApps16 has and what ios17/Tips.swift does instead.
+# Each is a function and the descriptor of its opaque result type.
+TIPS = [('_$s7SwiftUI4ViewP6TipKitE07popoverD0_9arrowEdge6actionQrAD0D0_pSg_AA0H0%syAD4TipsO6ActionVctF%s' % (edge, end),
+         '_$s7SwiftUI4ViewP8Encore17E16encorePopoverTip_9arrowEdge6actionQr0G3Kit0G0_pSg_AA0I0%syAH4TipsO6ActionVctF%s' % (edge, end))
+        for edge in ('O', 'OSg') for end in ('', 'QOMQ')]
 
 
 def fail(message):
@@ -201,7 +206,7 @@ def for_ios17(path):
     return '-DGESTURE_SLOT=%#x' % slots[0], '-DGESTURE_TYPE=%#x' % stand_in
 
 
-def companion(out, objc, swift, modules, *options):
+def companion(out, objc, swift, modules, *options, link=()):
     """Compile a library that EncoreApps16.dylib re-exports: Objective-C and Swift files, and Swift files that are a module each."""
     compiled = [out.with_name(file.stem + '.o') for file in objc]
     for file, to in zip(objc, compiled):
@@ -214,7 +219,7 @@ def companion(out, objc, swift, modules, *options):
     run('xcrun', '--sdk', 'iphoneos', 'swiftc', '-target', 'arm64-apple-ios16.0', '-emit-library', '-O', '-parse-as-library', '-module-name',
         out.stem, '-runtime-compatibility-version', 'none', *swift, *compiled, '-lc++', '-framework', 'Foundation',
         '-framework', 'CoreFoundation', '-framework', 'UIKit', '-framework', 'CoreGraphics', '-Xlinker', '-install_name', '-Xlinker',
-        '@loader_path/' + out.name, '-o', out)
+        '@loader_path/' + out.name, *(a for option in link for a in ('-Xlinker', option)), '-o', out)
     for file in compiled:
         file.unlink()
     run('strip', '-x', out)
@@ -232,8 +237,16 @@ def libraries():
                                            ROOT / 'shims/mobile/SymbolTransforms.m'],
               [HERE / 'Iterators.swift', HERE / 'TabChoice.swift', source / 'Replacements.swift'],
               [HERE / 'LockedCameraCapture.swift', source / 'DockKit.swift', source / 'WorkoutKit.swift'])
-    companion(folder / 'ios17/Encore17.dylib', [HERE / 'ios17/Encore17.m', HERE / 'CodePages.m', HERE / 'TextRedraw.m'],
-              [HERE / 'Iterators.swift', HERE / 'TabChoice.swift', HERE / 'ios17/Storefront.swift'], [HERE / 'LockedCameraCapture.swift'], *places)
+    # Under a name starting with _$E the patcher prefers a function to the one EncoreApps16 has.
+    preferred = {'_$E' + name[3:]: own for name, own in TIPS}
+    encore17 = folder / 'ios17/Encore17.dylib'
+    companion(encore17, [HERE / 'ios17/Encore17.m', HERE / 'CodePages.m', HERE / 'TextRedraw.m'],
+              [HERE / 'Iterators.swift', HERE / 'TabChoice.swift', HERE / 'ios17/Storefront.swift', HERE / 'ios17/Tips.swift'],
+              [HERE / 'LockedCameraCapture.swift'], *places, link=[a for name, own in preferred.items() for a in ('-alias', own, name)])
+    exported = {line.split()[-1] for line in run('nm', '-gU', encore17).splitlines()}
+    imported = run('nm', '-u', encore17)
+    if not exported >= preferred.keys() or 'popoverD0_9arrowEdge6actionQrqd___' not in imported:
+        fail('popoverTip of ios17/Tips.swift is not as expected')
 
 
 def jobs(root, system, state):
