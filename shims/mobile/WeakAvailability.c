@@ -14,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "../common/ApplicationPath.h"
+#include "ChainedImports.h"
 #include "SectionABI.h"
 
 #define CONTROL "_$s9WidgetKit13ControlCenterC"
@@ -302,9 +303,9 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
     const uint8_t *data = (const uint8_t *)(l.link->vmaddr + slide)
                          + (l.fixups->dataoff - l.link->fileoff);
     const struct dyld_chained_fixups_header *h = (const void *)data;
-    if (h->fixups_version || h->symbols_format || h->imports_format != DYLD_CHAINED_IMPORT ||
+    if (h->fixups_version || h->symbols_format || !chainedImportSize(h) ||
         h->starts_offset > length - 4 || h->imports_offset >= length || h->symbols_offset >= length ||
-        h->imports_count > (length - h->imports_offset) / sizeof(struct dyld_chained_import)) return;
+        h->imports_count > (length - h->imports_offset) / chainedImportSize(h)) return;
     const struct dyld_chained_starts_in_image *starts = (const void *)(data + h->starts_offset);
     size_t remaining = length - h->starts_offset;
     if (l.gotSegment >= starts->seg_count || starts->seg_count > (remaining - 4) / 4) return;
@@ -330,7 +331,6 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
     bool valid = refs && pread(fd, refs, header, 0) == (ssize_t)header && !memcmp(refs, mh, header) &&
         pread(fd, refs, bytes, l.got->offset) == (ssize_t)bytes;
     if (valid) {
-        const struct dyld_chained_import *imports = (const void *)(data + h->imports_offset);
         const char *names = (const char *)data + h->symbols_offset;
         size_t nbytes = length - h->symbols_offset;
         bool ownsStorage = false, usesExpansion = false;
@@ -338,8 +338,8 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
         // strong two-level reference to this exact provider is sufficient.
         uintptr_t *values = NULL;
         for (size_t j = 0; j < h->imports_count; ++j) {
-            struct dyld_chained_import entry = imports[j];
-            if (entry.name_offset >= nbytes) continue;
+            ChainedImport entry = chainedImport(h, j);
+            if (entry.name_offset >= nbytes || entry.addend) continue;
             if (entry.weak_import && l.constants) {
                 const char *name = names + entry.name_offset;
                 if (!memchr(name, 0, nbytes - entry.name_offset)) continue;
@@ -376,9 +376,10 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
             uintptr_t *newer = calloc(h->imports_count, sizeof(*newer)), *older = calloc(h->imports_count, sizeof(*older));
             bool any = false;
             for (size_t j = 0; newer && older && j < h->imports_count; ++j) {
-                if (imports[j].lib_ordinal != l.swiftUI || imports[j].name_offset >= nbytes) continue;
-                const char *name = names + imports[j].name_offset;
-                if (!memchr(name, 0, nbytes - imports[j].name_offset) || !(older[j] = legacySection(name))) continue;
+                ChainedImport entry = chainedImport(h, j);
+                if (entry.lib_ordinal != l.swiftUI || entry.name_offset >= nbytes || entry.addend) continue;
+                const char *name = names + entry.name_offset;
+                if (!memchr(name, 0, nbytes - entry.name_offset) || !(older[j] = legacySection(name))) continue;
                 newer[j] = expandedSection(name, older[j]);
                 any = true;
             }
@@ -390,9 +391,8 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
         for (size_t i = 0; i < bytes / 8; ++i) {
             if (!refs[i].bind || refs[i].addend || refs[i].reserved ||
                 refs[i].ordinal >= h->imports_count) continue;
-            struct dyld_chained_import ref = imports[refs[i].ordinal];
-            if (!ref.lib_ordinal || ref.lib_ordinal > 240 ||
-                ref.name_offset >= nbytes) continue;
+            ChainedImport ref = chainedImport(h, refs[i].ordinal);
+            if (!ref.lib_ordinal || ref.addend || ref.name_offset >= nbytes) continue;
             const char *name = names + ref.name_offset;
             if (!memchr(name, 0, nbytes - ref.name_offset)) continue;
             if (extension) {

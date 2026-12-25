@@ -480,6 +480,11 @@ Other causes found with real apps:
 - Microsoft Authenticator hangs in about one launch of ten: its own jailbreak check calls `fork()` while other threads load libraries,
   and each side waits for a lock of the other. It is on the list of apps that are left alone. Opening it again helps.
 - Proton Authenticator does not open a store that the ported SwiftData made; a store of its own works.
+- An app with more than 8 MB of import names, or with addends, has its imports in one of two wider formats (`DYLD_CHAINED_IMPORT_ADDEND`,
+  `..._ADDEND64`), not the usual one. The four run-time passes (`WeakAvailability`, `MissingFunctions`, `MissingData`, the Section swap) read
+  the entry through `shims/mobile/ChainedImports.h` instead of assuming the usual format, so they run on these apps too. Before 0.4.4 they
+  stopped at the format check and did nothing, and Glovo's `Section(isExpanded:)` kept iOS 16's three-field layout while its code built the
+  four-field one, which stopped it when the store wall first drew (0.4.4, issue 6). `MissingClasses` already read all three formats.
 
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the

@@ -1,6 +1,6 @@
 Package: dev.px86.encore-lite
 Name: Encore Lite
-Version: 0.4.3
+Version: 0.4.4
 Architecture: @ARCHITECTURE@
 Section: Tweaks
 Maintainer: px86 <68357832+px86-dev@users.noreply.github.com>

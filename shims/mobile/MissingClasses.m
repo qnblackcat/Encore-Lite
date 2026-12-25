@@ -12,6 +12,7 @@
 // names with no existing class are registered.
 #import <Foundation/Foundation.h>
 #include "CompatLibrary.h"
+#include "ChainedImports.h"
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/fixup-chains.h>
@@ -71,20 +72,10 @@ static void registerPlaceholders(const struct mach_header *header, intptr_t slid
     const char *base = (const char *)(linkedit->vmaddr + slide - linkedit->fileoff);
     const struct dyld_chained_fixups_header *fh = (const void *)(base + fixups->dataoff);
     const char *symbols = (const char *)fh + fh->symbols_offset;
-    const char *imports = (const char *)fh + fh->imports_offset;
+    if (!chainedImportSize(fh)) return;
     size_t prefix = sizeof kClassPrefix - 1;
     for (uint32_t i = 0; i < fh->imports_count; i++) {
-        uint32_t nameOffset;
-        if (fh->imports_format == DYLD_CHAINED_IMPORT) {
-            nameOffset = ((const struct dyld_chained_import *)imports)[i].name_offset;
-        } else if (fh->imports_format == DYLD_CHAINED_IMPORT_ADDEND) {
-            nameOffset = ((const struct dyld_chained_import_addend *)imports)[i].name_offset;
-        } else if (fh->imports_format == DYLD_CHAINED_IMPORT_ADDEND64) {
-            nameOffset = (uint32_t)((const struct dyld_chained_import_addend64 *)imports)[i].name_offset;
-        } else {
-            return;
-        }
-        const char *name = symbols + nameOffset;
+        const char *name = symbols + chainedImport(fh, i).name_offset;
         if (strncmp(name, kClassPrefix, prefix)) continue;
         const char *className = name + prefix;
         // A class some loaded image exports is not missing. dlsym sees images of the current load batch that

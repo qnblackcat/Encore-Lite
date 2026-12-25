@@ -17,6 +17,7 @@
 // /private/var/tmp/encore-log-missing present, the first call of each function is
 // appended to /private/var/tmp/encore-missing-calls.txt as "<pid> <image> <symbol>".
 #include "CompatLibrary.h"
+#include "ChainedImports.h"
 #include "SectionABI.h"
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -135,8 +136,7 @@ static void fillMissingFunctions(const struct mach_header *header, intptr_t slid
 
     const char *base = (const char *)(info.linkedit->vmaddr + slide - info.linkedit->fileoff);
     const struct dyld_chained_fixups_header *fh = (const void *)(base + info.fixups->dataoff);
-    if (fh->imports_format != DYLD_CHAINED_IMPORT) return;
-    const struct dyld_chained_import *imports = (const void *)((const char *)fh + fh->imports_offset);
+    if (!chainedImportSize(fh)) return;
     const char *symbols = (const char *)fh + fh->symbols_offset;
 
     // Diagnostic: with /private/var/tmp/encore-log-missing-all present, every weak function
@@ -147,8 +147,10 @@ static void fillMissingFunctions(const struct mach_header *header, intptr_t slid
 
     // Cheap first pass: does any weak import point at this library at all?
     bool any = all;
-    for (uint32_t i = 0; i < fh->imports_count && !any; i++)
-        if (imports[i].weak_import && imports[i].lib_ordinal == info.compatOrdinal) any = true;
+    for (uint32_t i = 0; i < fh->imports_count && !any; i++) {
+        ChainedImport imp = chainedImport(fh, i);
+        any = imp.weak_import && imp.lib_ordinal == info.compatOrdinal;
+    }
     if (!any) return;
 
     Dl_info dl;
@@ -179,7 +181,7 @@ static void fillMissingFunctions(const struct mach_header *header, intptr_t slid
             if (!(raw >> 63) || got[i]) continue;
             uint32_t ordinal = raw & 0xffffff;
             if (ordinal >= fh->imports_count) continue;
-            struct dyld_chained_import imp = imports[ordinal];
+            ChainedImport imp = chainedImport(fh, ordinal);
             if (gUsed >= kThunkCount || !imp.weak_import) continue;
 #ifndef ENCORE_MODERN
             // WeakAvailability supplies this initializer and its matching
