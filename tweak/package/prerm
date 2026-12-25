@@ -4,5 +4,8 @@ for job in dev.encore.patch dev.encore.widget-memory; do
     launchctl unload "@ROOT@/Library/LaunchDaemons/$job.plist" 2>/dev/null
 done
 # Without the package an adapted app cannot start, and the App Store would not see it as its own: put the originals back.
-if [ "$1" = remove ] || [ "$1" = deconfigure ]; then @ROOT@/usr/bin/encore-patch restore-all; fi
+if [ "$1" = remove ] || [ "$1" = deconfigure ]; then
+    @ROOT@/usr/bin/encore-patch restore-all
+    uicache -u @ROOT@/Applications/EncoreLite.app
+fi
 exit 0

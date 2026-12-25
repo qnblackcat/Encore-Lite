@@ -37,5 +37,17 @@ EncoreLaunch_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
+# The app on the home screen. Its pictures are those of the original one (tweak/app).
+APPLICATION_NAME = EncoreLite
+
+EncoreLite_FILES = tweak/manager/EncoreLite.m
+EncoreLite_CFLAGS = -fobjc-arc
+EncoreLite_FRAMEWORKS = UIKit Foundation CoreGraphics UserNotifications
+EncoreLite_LIBRARIES = z
+EncoreLite_RESOURCE_FILES = tweak/manager/Info.plist $(wildcard tweak/app/icons/*@*.png)
+EncoreLite_CODESIGN_FLAGS = -Stweak/manager/entitlements.plist
+
+include $(THEOS_MAKE_PATH)/application.mk
+
 before-all::
 	$(ECHO_NOTHING)python3 -B tweak/theos.py $(SCHEME)$(ECHO_END)

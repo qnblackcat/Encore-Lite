@@ -9,6 +9,9 @@ rm -f @STATE@/failures.plist
 for name in installd appstored AppStore installcoordinationd com.apple.MobileInstallationHelperService; do
     killall -9 "$name" 2>/dev/null
 done
+# The control app leaves its requests here (lockState in patcher/main.mm). The job below watches the folder, so it has to be there first.
+mkdir -p @STATE@/requests && chown 501:501 @STATE@/requests
+uicache -p @ROOT@/Applications/EncoreLite.app
 for job in dev.encore.widget-memory dev.encore.patch; do
     launchctl unload "@ROOT@/Library/LaunchDaemons/$job.plist" 2>/dev/null
     launchctl load "@ROOT@/Library/LaunchDaemons/$job.plist"
