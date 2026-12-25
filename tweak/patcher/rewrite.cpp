@@ -129,8 +129,9 @@ std::string mangledModule(const std::string &name) {
 }
 
 // Import ordinals only ever called through a stub, and those used at all (scripts/rewrite_app.py explains the scan).
-void stubUse(const Bytes &d, std::set<uint32_t> &only, std::set<uint32_t> &used) {
-    struct Section { uint64_t addr = 0, size = 0; uint32_t offset = 0; bool found = false; } got, stubs, text;
+// `lazy`: those of a program that chained.cpp converted, whose stubs have pointers of their own.
+void stubUse(const Bytes &d, std::set<uint32_t> &only, std::set<uint32_t> &used, std::set<uint32_t> &lazy) {
+    struct Section { uint64_t addr = 0, size = 0; uint32_t offset = 0; bool found = false; } got, stubs, text, own;
     eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
         if (cmd != LC_SEGMENT) return;
         for (uint32_t i = 0, n = load<uint32_t>(d, at + 64); i < n; i++) {
@@ -140,9 +141,14 @@ void stubUse(const Bytes &d, std::set<uint32_t> &only, std::set<uint32_t> &used)
             Section found{load<uint64_t>(d, s + 32), load<uint64_t>(d, s + 40), load<uint32_t>(d, s + 48), true};
             if (!strcmp(sect, "__got")) got = found;
             else if (!strcmp(sect, "__stubs")) stubs = found;
+            else if (!strcmp(sect, "__la_symbol_ptr")) own = found;
             else if (!strcmp(sect, "__text") && !strcmp(seg, "__TEXT")) text = found;
         }
     });
+    for (uint64_t i = 0; own.found && i < own.size / 8; i++) {
+        const uint64_t raw = load<uint64_t>(d, own.offset + i * 8);
+        if (raw >> 63) lazy.insert(raw & 0xffffff);
+    }
     if (!got.found || !stubs.found || !text.found) return;
     const int64_t slots = (int64_t)(got.size / 8);
     auto inside = [&](uint64_t offset, uint64_t size) { if (offset > d.size() || size > d.size() - offset) fail("section outside the file"); };
@@ -195,6 +201,18 @@ bool encore_is_macho(const Bytes &d) { return d.size() >= 32 && load<uint32_t>(d
 bool encore_is_encrypted(const Bytes &d) {
     bool yes = false;
     eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == 0x21 || cmd == 0x2C) yes = load<uint32_t>(d, at + 16) != 0; });
+    return yes;
+}
+
+uint64_t encore_header_size(const Bytes &d) { return 32ULL + load<uint32_t>(d, 20); }
+
+bool encore_has_rpath(const Bytes &d, const std::string &path) {
+    bool yes = false;
+    eachCommand(d, [&](uint32_t cmd, uint32_t size, uint64_t at) {
+        if (cmd != 0x8000001C || size < 12) return;
+        const uint32_t name = load<uint32_t>(d, at + 8);
+        yes |= name < size && cstring(d, at + name) == path;
+    });
     return yes;
 }
 
@@ -551,9 +569,16 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
             if (absent && !reexported(e.name)) candidates.push_back(i);
         }
         if (!candidates.empty()) {
-            std::set<uint32_t> only, used;
-            stubUse(data, only, used);
-            for (uint32_t i : candidates) if (only.count(i) || (starts(now.entries[i].name, "_$s") && used.count(i))) {
+            std::set<uint32_t> only, used, lazy;
+            stubUse(data, only, used, lazy);
+            for (uint32_t i : candidates) if (lazy.count(i)) {
+                // MissingFunctions.c looks in __got only. These are bound to a stand-in of ours (CodePages.m) instead.
+                Import &e = now.entries[i]; const std::string rep = ends(e.name, "Ma") && starts(e.name, "_$s") ? "_encNoType" : "_encNothing";
+                if (!inExports(rep) || e.name.size() < rep.size()) continue;
+                memset(data.data() + e.nameOffset, 0, e.name.size());
+                memcpy(data.data() + e.nameOffset, rep.data(), rep.size());
+                setOrdinal(data, e, compat); report.standIns++;
+            } else if (only.count(i) || (starts(now.entries[i].name, "_$s") && used.count(i))) {
                 setOrdinal(data, now.entries[i], compat); report.standIns++;
             }
         }
@@ -640,7 +665,7 @@ bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const
         if (e.weak || e.ordinal < 1 || e.ordinal > info.libraries.size() || !isSystem(e.library)) continue;
         const std::string leaf = encore_library_leaf(e.library), &n = e.name;
         if (newer && sys.listed(e.library) && sys.has(e.library, n)) continue;
-        if (S.splitOverlaySymbols.count(n)) continue;
+        if (S.splitOverlaySymbols.count(n) || n == "__objc_empty_vtable") continue;      // dyld lets that old name be missing
         // A strong system import absent on iOS 16 (or named by the probe/catalog) aborts dyld unless rewritten.
         if (known(found.missing, leaf, n) || S.catalog.count(leaf + "\t" + n) ||
             (sys.listed(e.library) && !sys.has(e.library, n)))

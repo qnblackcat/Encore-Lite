@@ -5,6 +5,7 @@
 // second mapping without the right to run (iOS 17 even says that it has it), and the app stops when it calls such a function:
 // Gmail did when mail came in. A copy of the page may run, as the jailbreak allows changed code.
 #import <Foundation/Foundation.h>
+#include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <string.h>
@@ -38,4 +39,14 @@ kern_return_t encremap(vm_map_t to, vm_address_t *address, vm_size_t size, vm_ad
     sys_icache_invalidate((void *)page, size);
     *now = *most = VM_PROT_READ | VM_PROT_EXECUTE;
     return KERN_SUCCESS;
+}
+
+// Stand-ins for functions that this iOS lacks, in a program that chained.cpp converted. MissingFunctions.c does the same for the others:
+// a type's metadata accessor answers with the empty tuple, a complete type of no size, and the rest with zero.
+typedef struct { const void *value; uintptr_t state; } Answer;
+__attribute__((visibility("default"))) Answer encNothing(void) { return (Answer){0}; }
+__attribute__((visibility("default"))) Answer encNoType(void) {
+    static const char *metadata;
+    if (!metadata) metadata = dlsym(RTLD_DEFAULT, "$sytN");
+    return (Answer){metadata ? metadata + sizeof(void *) : NULL, 0};
 }

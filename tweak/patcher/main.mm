@@ -74,6 +74,8 @@ static NSOperatingSystemVersion systemVersion() {
 #endif
 }
 static bool onNewer() { return systemVersion().majorVersion >= 17; }
+// RootHide on iOS 16 has rules of its own: shortPaths(), trust() and signsEverything(). From https://github.com/px86-dev/Encore-Lite/pull/8.
+static bool onRootHide16() { return ENCORE_JAILBREAK == ENCORE_ROOTHIDE && !onNewer(); }
 static NSString *jailbreakPath(NSString *path) { return [jailbreakRoot() stringByAppendingString:path]; }
 // How a tool of the jailbreak has to be told about a file.
 static NSString *forTool(NSString *path) { return ENCORE_JAILBREAK == ENCORE_ROOTHIDE ? [@"/rootfs" stringByAppendingString:path] : path; }
@@ -211,6 +213,28 @@ static std::map<std::string, std::string> embeddedPaths(NSString *rel, ExportSou
     for (const char *p : kProvided) if (all || !systemHas(exports, p)) out[p] = up + kEmbedded.UTF8String + "/" + fileName(p);
     return out;
 }
+// RootHide on iOS 16 does not start a program whose load commands do not fit in 16 KB (error 85, "Bad executable"), and those of Claude do
+// not after our longer paths. Such a program finds the libraries through a link with a short name instead.
+static NSString *const kEmbeddedShort = @"Frameworks/e";
+static std::map<std::string, std::string> shortPaths(ExportSource &exports, bool byRunpath, bool all = false) {
+    std::map<std::string, std::string> out;
+    for (const char *p : kProvided) if (all || !systemHas(exports, p)) out[p] = (byRunpath ? "@rpath/e/" : "@loader_path/Frameworks/e/") + fileName(p);
+    return out;
+}
+static Bytes moveEmbedded(const Bytes &in, NSString *rel, ExportSource &exports, std::set<std::string> &moved) {
+    if (onRootHide16() && rel.pathComponents.count == 1) {
+        std::set<std::string> usual;
+        try {
+            Bytes out = encore_move_libraries(in, embeddedPaths(rel, exports), usual);
+            if (encore_header_size(out) <= 0x4000) { moved.insert(usual.begin(), usual.end()); return out; }
+        } catch (const std::runtime_error &) {}         // no room at all: the short ones may fit
+        const bool byRunpath = encore_has_rpath(in, "@executable_path/Frameworks") || encore_has_rpath(in, "@loader_path/Frameworks");
+        Bytes out = encore_move_libraries(in, shortPaths(exports, byRunpath), moved);
+        if (const auto size = encore_header_size(out); size > 0x4000) say(@"  %@: its load commands take %llu bytes, it may not start", rel, (unsigned long long)size);
+        return out;
+    }
+    return encore_move_libraries(in, embeddedPaths(rel, exports), moved);
+}
 // On a rootful jailbreak the libraries are where apps look for them, except those of /System: it is read-only on some (palera1n's
 // bindfs). Those are in a folder of ours, and the apps are told so. Install name -> path.
 static const std::map<std::string, std::string> &relocatedPaths() {
@@ -280,7 +304,7 @@ static RewriteSettings settingsFrom(NSString *data, NSString *compatLibrary) {
 static NSString *adapterOf(const RewriteSettings &s) {
     CC_SHA256_CTX c; CC_SHA256_Init(&c);
     auto add = [&](const std::string &t) { CC_SHA256_Update(&c, t.c_str(), (CC_LONG)t.size() + 1); };
-    add(!kEmbeds ? "14" : onNewer() ? "12" : "13");        // the rules in rewrite.cpp and rewriteApp(): count up when they change
+    add(!kEmbeds ? "14" : onNewer() ? "15" : "16");        // the rules in rewrite.cpp and rewriteApp(): count up when they change
     for (auto *names : {&s.compatExports, &s.forced, &s.splitOverlaySymbols, &s.catalog}) {
         for (auto &n : std::set<std::string>(names->begin(), names->end())) add(n);
         add("");
@@ -302,6 +326,8 @@ static void addFindings(Findings &f, std::istream &in) {
     }
 }
 
+static bool isProgram(const Bytes &d) { uint32_t type = 0; if (d.size() >= 32) memcpy(&type, d.data() + 12, 4); return type == 2; }  // MH_EXECUTE
+
 // Asks this system about every symbol the app's binaries require from it. Loading libraries runs their initializers, so
 // this happens in a process of its own.
 static int probe(NSString *app) {
@@ -317,7 +343,11 @@ static int probe(NSString *app) {
         NSString *path = [app stringByAppendingPathComponent:rel];
         if (!looksLikeMacho(path)) continue;
         ImportTable t;
-        try { t = encore_parse_imports(readFile(path)); } catch (const std::runtime_error &) { continue; }
+        try {
+            Bytes b = readFile(path);
+            if (encore_has_classic_fixups(b) && !encore_is_encrypted(b)) b = encore_chain_fixups(b);
+            t = encore_parse_imports(b);
+        } catch (const std::runtime_error &) { continue; }
         for (auto &e : t.entries) {
             const std::string lib = encore_present_path(e.library, *exports);
             if (lib.compare(0, 16, "/System/Library/") && lib.compare(0, 9, "/usr/lib/")) continue;
@@ -431,10 +461,20 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
             if (again) {                        // the rewriter knows the libraries by their usual names
                 std::map<std::string, std::string> usual; std::set<std::string> moved;
                 for (auto &p : embedded ? embeddedPaths(rel, exports, true) : relocatedPaths()) usual[p.second] = p.first;
+                if (embedded) for (bool byRunpath : {false, true}) for (auto &p : shortPaths(exports, byRunpath, true)) usual[p.second] = p.first;
                 original = encore_move_libraries(original, usual, moved);
             }
-            Bytes out = encore_rewrite_macho(original, settings, found, exports, widget, report);
-            if (embedded) out = encore_move_libraries(out, embeddedPaths(rel, exports), *embedded);
+            // The rewriter needs chained fixups. A library without them that lacks nothing stays as it is.
+            Bytes chained;
+            if (encore_has_classic_fixups(original) && !encore_is_encrypted(original)) {
+                chained = encore_chain_fixups(original);
+                if (!isProgram(original) && !encore_needs_rewrite(chained, settings, found, exports)) chained.clear();
+            }
+            Bytes out = encore_rewrite_macho(chained.empty() ? original : chained, settings, found, exports, widget, report);
+            // Nor is one changed that loads as it is and calls something nobody can supply: Widevine in YouTube.
+            if (!chained.empty() && !isProgram(original) && !report.redirected && !encore_needs_rewrite(encore_chain_fixups(original, true), settings, found, exports))
+                throw std::runtime_error("nothing to supply");
+            if (embedded) out = moveEmbedded(out, rel, exports, *embedded);
             if (embedded && widget && !onNewer()) endAtStart(out);
             if (verbose) say(@"  %@: %d redirected, %d weak, %d stand-ins", rel, report.redirected, report.weakened, report.standIns);
             changes.push_back({rel, std::move(out), signingFor(original)});
@@ -449,7 +489,7 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
                 fail(@"%@ is still encrypted", rel);
             // Left as it is, but what it loads from this package is not at the system's path.
             if (embedded && !encore_is_encrypted(original)) {
-                std::set<std::string> moved; Bytes out = encore_move_libraries(original, embeddedPaths(rel, exports), moved);
+                std::set<std::string> moved; Bytes out = moveEmbedded(original, rel, exports, moved);
                 if (!moved.empty() || present) { embedded->insert(moved.begin(), moved.end()); changes.push_back({rel, std::move(out), signingFor(original)}); }
             } else if (present && !encore_is_encrypted(original)) changes.push_back({rel, original, signingFor(original)});
         }
@@ -525,7 +565,8 @@ static Condition conditionOf(const App &a) {
         if (c[0] == 0x2c && c[4]) return Store;             // LC_ENCRYPTION_INFO_64, cryptid
         if (c[0] == 0xc && c[2] < c[1]) {
             const char *name = (const char *)d.data() + at + c[2]; std::string library(name, strnlen(name, c[1] - c[2]));
-            patched |= !library.compare(0, 15, "/usr/lib/Encore") || library.find("/encore-lite/EncoreApps16.dylib") != std::string::npos;
+            patched |= !library.compare(0, 15, "/usr/lib/Encore") || library.find("/encore-lite/EncoreApps16.dylib") != std::string::npos
+                || library.find("/e/EncoreApps16.dylib") != std::string::npos;
         }
         at += c[1];
     }
@@ -549,13 +590,13 @@ static void stopApp(const App &a) {
     }
 }
 
-// From iOS 17 on, RootHide trusts our signature on a file in an app's folder only if TrollStore Lite's marker lies next to the app.
+// RootHide trusts our signature on a file in an app's folder only if TrollStore Lite's marker lies next to the app.
 // Otherwise the app does not even start. Ours has something in it, to know it from one that TrollStore Lite made.
 static NSString *const kTrust = @"_TrollStoreLite";
 static const char kTrustNote[] = "encore-lite\n";
 static NSString *trustOf(const App &a) { return [a.path.stringByDeletingLastPathComponent stringByAppendingPathComponent:kTrust]; }
 static void trust(const App &a) {
-    if (ENCORE_JAILBREAK != ENCORE_ROOTHIDE || !onNewer() || !access(trustOf(a).fileSystemRepresentation, F_OK)) return;
+    if (ENCORE_JAILBREAK != ENCORE_ROOTHIDE || !access(trustOf(a).fileSystemRepresentation, F_OK)) return;
     struct stat like;
     if (stat(a.path.stringByDeletingLastPathComponent.fileSystemRepresentation, &like)) fail(@"%@ cannot be read", a.name);
     like.st_mode = 0644;
@@ -583,6 +624,12 @@ static void embed(const App &a, NSArray<NSString *> *names) {
     if (ENCORE_JAILBREAK == ENCORE_ROOTHIDE && names.count) {
         const char *root = jailbreakRoot().fileSystemRepresentation;
         writeFile([[a.path stringByAppendingPathComponent:kEmbedded] stringByAppendingPathComponent:kRootNote], root, strlen(root), &like);
+    }
+    if (onRootHide16() && names.count) {
+        NSString *link = [a.path stringByAppendingPathComponent:kEmbeddedShort];
+        unlink(link.fileSystemRepresentation);
+        if (symlink(kEmbedded.lastPathComponent.fileSystemRepresentation, link.fileSystemRepresentation)) fail(@"cannot create %@: %s", link, strerror(errno));
+        (void)lchown(link.fileSystemRepresentation, folder.st_uid, folder.st_gid);
     }
     trust(a);
 }
@@ -620,6 +667,7 @@ static void putBack(const App &a, NSDictionary *record) {
     distrust(a);
     if (![record[@"embedded"] count]) return;
     remove([a.path stringByAppendingPathComponent:kEmbedded]);
+    if (onRootHide16()) unlink([a.path stringByAppendingPathComponent:kEmbeddedShort].fileSystemRepresentation);
     rmdir([a.path stringByAppendingPathComponent:kEmbedded.stringByDeletingLastPathComponent].fileSystemRepresentation);     // if nothing else is in it
 }
 static bool describes(NSDictionary *record, const App &a) { return [a.path isEqual:record[@"path"]] && [a.version isEqual:record[@"version"]]; }
@@ -701,7 +749,8 @@ static void updateApp(const App &a, NSDictionary *record, const RewriteSettings 
 
 // Dopamine makes our re-signed programs platform binaries, and iOS lets those load nothing that still has the App Store's signature.
 static bool signsEverything() {
-    static const bool yes = ENCORE_JAILBREAK == ENCORE_ROOTLESS && [@"/var/jb".stringByResolvingSymlinksInPath containsString:@"/dopamine-"];
+    static const bool yes = (ENCORE_JAILBREAK == ENCORE_ROOTLESS && [@"/var/jb".stringByResolvingSymlinksInPath containsString:@"/dopamine-"])
+        || (onRootHide16() && !access(jailbreakPath(@"/basebin/jbctl").fileSystemRepresentation, F_OK));
     return yes;
 }
 // Has it a signature that is not ad hoc? Libraries can have the App Store's without being encrypted.

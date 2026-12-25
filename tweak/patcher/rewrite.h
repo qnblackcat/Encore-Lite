@@ -58,7 +58,13 @@ using Bytes = std::vector<uint8_t>;
 std::string encore_library_leaf(const std::string &path);
 bool encore_is_macho(const Bytes &data);
 bool encore_is_encrypted(const Bytes &data);
+uint64_t encore_header_size(const Bytes &data);              // with the load commands
+bool encore_has_rpath(const Bytes &data, const std::string &path);
 ImportTable encore_parse_imports(const Bytes &data);         // throws std::runtime_error when there are no chained fixups
+// Whether the image has the older lists of rebases and binds, and the same image with chained fixups (chained.cpp). The second throws
+// std::runtime_error when that is not possible. `optionalCalls`: what is only looked up when it is called may be missing.
+bool encore_has_classic_fixups(const Bytes &data);
+Bytes encore_chain_fixups(const Bytes &original, bool optionalCalls = false);
 // Throws std::runtime_error when the image cannot be rewritten; it is then used as it is.
 Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports,
                            bool widget, RewriteReport &report);

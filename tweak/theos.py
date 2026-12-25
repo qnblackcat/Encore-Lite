@@ -3,7 +3,7 @@
 
   theos.py <roothide|rootless>
 
-The compatibility libraries cannot be built from this repository alone, so they are the ones of the author's 0.4.3 package, unpacked
+The compatibility libraries cannot be built from this repository alone, so they are the ones of the author's 0.4.4 package, unpacked
 at PACKAGE. For iOS 16 Encore16.dylib is added (ios16/). For iOS 17 there is a second set of them, made here: usr/lib/encore-lite/ios17.
 """
 import hashlib
@@ -16,11 +16,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-PACKAGE = Path('/Volumes/Data_Macintosh/iOS-developer/encore-lite/0.4.3/root')
+PACKAGE = Path('/Volumes/Data_Macintosh/iOS-developer/encore-lite/0.4.4/root')
 LAYOUT = ROOT / 'layout'
 TWEAKS = 'Library/MobileSubstrate/DynamicLibraries/'
 LC_REEXPORT_DYLIB = 0x8000001f
-APPS16 = '79bbfb48f835a85eaabc4bc80c2dfed82b6756648ea5c077cdf096bebe4f3749'          # EncoreApps16.dylib of 0.4.3
+APPS16 = '3271c4a94b82f1cedd303125d755557876e3ee36baf8fce17a636181d9b6146d'          # EncoreApps16.dylib of 0.4.4
 # Its initializers that must not run on iOS 17:
 SKIPPED = (
     '__ZN12_GLOBAL__N_126installGenericMetadataHookEv',     # parameter packs: iOS 17's Swift has them, and laid out its own way
@@ -126,7 +126,7 @@ def skip(d, address, names):
 def for_ios16(path):
     """What places custom symbols is Encore16.dylib's, which knows the SFSymbols tweak (shims/mobile/SymbolTransforms.m)."""
     if hashlib.sha256(path.read_bytes()).hexdigest() != APPS16:
-        fail('%s is not that of version 0.4.3' % path.name)
+        fail('%s is not that of version 0.4.4' % path.name)
     d = bytearray(path.read_bytes())
     address = {line.split()[-1]: int(line[:16], 16) for line in run('nm', path).splitlines() if line[0] != ' '}
     skip(d, address, ['_EncoreInstallSymbolTransforms'])
@@ -139,7 +139,7 @@ def for_ios16(path):
 def for_ios17(path):
     """Change EncoreApps16.dylib so that it leaves alone what iOS 17 can do itself."""
     if hashlib.sha256(path.read_bytes()).hexdigest() != APPS16:
-        fail('%s is not that of version 0.4.3' % path.name)
+        fail('%s is not that of version 0.4.4' % path.name)
     d = bytearray(path.read_bytes())
     symbols = [(int(line[:16], 16), line.split()[-1]) for line in run('nm', path).splitlines() if line[0] != ' ']
     address = {}

@@ -10,7 +10,7 @@ JAILBREAK := $(if $(filter rootless,$(SCHEME)),1,2)
 # Programs for apps are arm64 on every chip, as the apps are.
 TOOL_NAME = encore-patch decrypt
 
-encore-patch_FILES = $(addprefix tweak/patcher/,metallib.cpp rewrite.cpp exports.cpp main.mm)
+encore-patch_FILES = $(addprefix tweak/patcher/,metallib.cpp chained.cpp rewrite.cpp exports.cpp main.mm)
 encore-patch_CFLAGS = -fobjc-arc -DENCORE_JAILBREAK=$(JAILBREAK) -Wno-missing-field-initializers
 encore-patch_CCFLAGS = -std=c++17
 encore-patch_FRAMEWORKS = Foundation
