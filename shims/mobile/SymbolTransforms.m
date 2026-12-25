@@ -5,6 +5,8 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <dlfcn.h>
+#import <mach-o/dyld_images.h>
+#import <mach/mach.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -41,6 +43,26 @@ static void EncoreBakePath(NSString *d, const double m[6], NSMutableString *out)
     }
 }
 
+// PoomSmart's SFSymbols tweak brings the system symbols of iOS 18, which have such a transform too, and applies it to them itself.
+// Applied twice it moves them out of sight. Asked at the first of them, when all tweaks are loaded, and from dyld's own list:
+// JailbreakHiding.m leaves tweaks out of what _dyld_get_image_name() tells.
+static BOOL EncoreSystemSymbolsAreDone(void) {
+    static BOOL done;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        struct task_dyld_info dyld;
+        mach_msg_type_number_t count = TASK_DYLD_INFO_COUNT;
+        if (task_info(mach_task_self(), TASK_DYLD_INFO, (task_info_t)&dyld, &count)) return;
+        const struct dyld_all_image_infos *all = (const void *)dyld.all_image_info_addr;
+        const struct dyld_image_info *images = all->infoArray;      // NULL while dyld changes it
+        for (uint32_t i = 0; images && i < all->infoArrayCount; i++) {
+            const char *path = images[i].imageFilePath, *name = path ? strrchr(path, '/') : NULL;
+            if (name && !strcmp(name, "/SFSymbols.dylib")) done = YES;
+        }
+    });
+    return done;
+}
+
 // nil when the document needs no change.
 static NSData *EncoreBakedSymbol(NSData *data) {
     if (data.length < 64 || data.length > (1 << 20)) return nil;
@@ -55,6 +77,7 @@ static NSData *EncoreBakedSymbol(NSData *data) {
     scanner.charactersToBeSkipped = [NSCharacterSet characterSetWithCharactersInString:@" ,"];
     for (int i = 0; i < 6; i++) if (![scanner scanDouble:&m[i]]) return nil;
     if (m[1] != 0 || m[2] != 0) return nil;       // only scale and translation
+    if (fabs(m[0] - 17.0 / 2048) < 1e-6 && EncoreSystemSymbolsAreDone()) return nil;     // the scale of all system symbols, and only theirs
     // CoreUI then places the paths higher than their own canvas would; 0.09 of its height brings them level with a
     // system symbol (measured at 30 pt, regular and bold; below about 20 pt iOS 16 uses the stored bitmaps).
     NSRange box = [svg rangeOfString:@"viewBox=\"0 0 "];
