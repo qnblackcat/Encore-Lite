@@ -76,6 +76,32 @@ const std::map<std::string, std::string> kRenamed = {
     {"_$s7SwiftUI5ImageV10systemNameACSS_tcfC", "_$encoreImageSystemName"},
     {"_$s7SwiftUI5ImageV10systemName13variableValueACSS_SdSgtcfC", "_$encoreImageSystemVariable"},
     {"__availability_version_check", "_encore_availability_check"},
+    {"_swift_initClassMetadata2", "_encore_initPackClass"},            // encore-ipa: in extra/runtime
+    {"_swift_allocateGenericClassMetadata", "_encore_allocatePackClass"},
+    {"_swift_allocateGenericValueMetadata", "_encore_allocatePackValue"},
+    {"_vm_remap", "_encremap"},                                         // CodePages.m
+};
+
+// Of these, what newer systems need too: names of symbols that only later ones have, types with parameter packs, and code mapped twice.
+const std::set<std::string> kRenamedAlways = {
+    "_$s7SwiftUI5ImageV10systemNameACSS_tcfC", "_$s7SwiftUI5ImageV10systemName13variableValueACSS_SdSgtcfC",
+    "_swift_initClassMetadata2", "_swift_allocateGenericClassMetadata", "_swift_allocateGenericValueMetadata",
+    "_vm_remap",
+};
+
+// iOS 17 and later: the type is the system's, but not this newer member of it. The compat library's version of the member leaves the
+// result unset, which only its own empty type allows, so an older member with the same signature stands in. Each name fits in the
+// other's place.
+const std::map<std::string, std::string> kOlder = {
+    {"_$s7Symbols19ReplaceSymbolEffectV6downUpACvgZ", "_$s7Symbols19ReplaceSymbolEffectVACycfC"},
+    {"_$s7Symbols19ReplaceSymbolEffectV4upUpACvgZ", "_$s7Symbols19ReplaceSymbolEffectVACycfC"},
+    {"_$s7Symbols19ReplaceSymbolEffectV5offUpACvgZ", "_$s7Symbols19ReplaceSymbolEffectVACycfC"},
+    // The magic replacement becomes the plain one it falls back to: type, conformance and maker together.
+    {"_$s7Symbols19ReplaceSymbolEffectV5magic8fallbackAC05MagicB0VAC_tF", "_$s7Symbols19ReplaceSymbolEffectV7byLayerACvg"},
+    {"_$s7Symbols19ReplaceSymbolEffectV05MagicB0VMa", "_$s7Symbols19ReplaceSymbolEffectVMa"},
+    {"_$s7Symbols19ReplaceSymbolEffectV05MagicB0VMn", "_$s7Symbols19ReplaceSymbolEffectVMn"},
+    {"_$s7Symbols19ReplaceSymbolEffectV05MagicB0VAA0cD0AAMc", "_$s7Symbols19ReplaceSymbolEffectVAA0cD0AAMc"},
+    {"_$s7SwiftUI31ViewAlignedScrollTargetBehaviorV05LimitG0V11alwaysByOneAEvgZ", "_$s7SwiftUI31ViewAlignedScrollTargetBehaviorV05LimitG0V6alwaysAEvgZ"},
 };
 
 // swift-perception as a framework: it has to choose Observation like the app, which was built for iOS 17 without asking.
@@ -216,6 +242,41 @@ void encore_read_library(const Bytes &d, std::unordered_set<std::string> &export
     });
 }
 
+bool encore_system_is_newer(ExportSource &exports) {
+    const std::string first = "/usr/lib/swift/libswiftObservation.dylib";          // new in iOS 17
+    return exports.ships(first) && exports.listed(first);
+}
+
+void encore_read_requirements(const Bytes &d, std::map<std::string, std::vector<std::string>> &owners) {
+    struct Segment { uint64_t address, size, offset; };
+    std::vector<Segment> segments; std::map<uint64_t, std::vector<std::string>> protocols; std::vector<std::pair<uint64_t, std::string>> requirements;
+    eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
+        if (cmd == LC_SEGMENT) segments.push_back({load<uint64_t>(d, at + 24), load<uint64_t>(d, at + 48), load<uint64_t>(d, at + 40)});
+        if (cmd != LC_SYMBOLS) return;
+        uint64_t table = load<uint32_t>(d, at + 8), strings = load<uint32_t>(d, at + 16);
+        for (uint32_t i = 0, n = load<uint32_t>(d, at + 12); i < n; i++) {
+            uint64_t s = table + (uint64_t)i * 16; uint8_t type = load<uint8_t>(d, s + 4);
+            if ((type & 0xe0) || (type & 0x0e) != 0x0e) continue;                   // defined in a section
+            std::string name = cstring(d, strings + load<uint32_t>(d, s)); uint64_t address = load<uint64_t>(d, s + 8);
+            if (!starts(name, "_$s")) continue;
+            if (ends(name, "Mp")) protocols[address].push_back(name);
+            else for (const char *kind : {"Tq", "Tl", "Tn", "Tb"}) if (ends(name, kind)) requirements.push_back({address, name});
+        }
+    });
+    for (auto &[address, name] : requirements) {
+        auto it = protocols.upper_bound(address);
+        if (it == protocols.begin()) continue;
+        --it;
+        for (auto &s : segments) {
+            if (it->first < s.address || it->first - s.address >= s.size) continue;
+            // Header, then the requirements of its signature (12 bytes each), then its own (8 bytes each).
+            const uint64_t at = it->first - s.address + s.offset;
+            const uint64_t first = it->first + 24 + (uint64_t)load<uint32_t>(d, at + 12) * 12;
+            if (address >= first && address < first + (uint64_t)load<uint32_t>(d, at + 16) * 8) owners[name] = it->second;
+        }
+    }
+}
+
 Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, const Findings &found, ExportSource &sys, bool widget,
                            RewriteReport &report) {
     ImportTable info = encore_parse_imports(original);
@@ -234,6 +295,19 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     };
     std::set<std::string> reexportOverlays;
     for (auto &p : S.reexportedLibraries) { std::string leaf = overlayLeaf(p); if (!leaf.empty()) reexportOverlays.insert(leaf); }
+
+    const bool newer = encore_system_is_newer(sys);
+    // On iOS 17 and later: the system has the symbol where the app looks for it.
+    auto native = [&](const std::string &path, const std::string &n) { return newer && isSystem(path) && sys.listed(path) && sys.has(path, n); };
+    // A requirement of a protocol that is the system's, but lacks this requirement. Swift skips a NULL descriptor and stops the app
+    // for one that lies in another protocol, like the compat library's.
+    auto foreignRequirement = [&](const std::string &path, const std::string &n) {
+        if (!newer) return false;
+        auto it = S.requirementOwners.find(n);
+        if (it == S.requirementOwners.end()) return false;
+        for (auto &protocol : it->second) if (native(path, protocol)) return true;
+        return false;
+    };
 
     auto absentFramework = [&](const std::string &path) { return starts(path, "/System/Library/Frameworks/") && !sys.ships(path); };
 
@@ -264,6 +338,7 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     };
     auto missingHere = [&](const Import &e, const std::string &leaf, bool overlay) {
         const std::string &path = e.library, &n = e.name;
+        if (native(path, n)) return false;
         if (overlay || absentFramework(path) || kUnmapped.count(leaf) || known(found.missing, leaf, n) || S.catalog.count(leaf + "\t" + n)) return true;
         return (starts(path, "/System/Library/") || starts(path, "/usr/lib/swift/")) && sys.listed(path) && !sys.has(path, n) &&
                !S.splitOverlaySymbols.count(n);
@@ -271,28 +346,47 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     // A symbol its iOS 16 library lacks but a Swift overlay exports: newer systems moved overlay code into frameworks.
     auto movedProvider = [&](const Import &e) -> std::string {
         const std::string &path = e.library, &n = e.name;
-        if (path == S.compatPath || !isSystem(path) || inExports(n)) return "";
+        if (path == S.compatPath || !isSystem(path) || (inExports(n) && !newer)) return "";
         if (sys.listed(path) ? sys.has(path, n) : !known(found.missing, encore_library_leaf(path), n)) return "";
         // iOS 18 split SwiftUI in two. Xcode links the half through the whole, other tools name it directly.
         if (encore_library_leaf(path) == "SwiftUICore" && sys.has(kSwiftUI, n)) return kSwiftUI;
         if (starts(n, "_$s")) for (auto &o : sys.overlays()) if (sys.has(o, n)) return o;
         return "";
     };
+    // Most SwiftUI members on the forced list replace ones that iOS 16 has but does wrong, and later systems have them right. Not
+    // so highPriorityGesture, right from iOS 18 on (Claude's "+" gets no tap on 17 either), and Tab, which iOS 17 has unfinished:
+    // all of that type has to be the compat library's.
+    std::unordered_set<std::string> forced = S.forced, released;
+    if (newer) for (auto &n : S.forced)
+        if (starts(n, "_$s7SwiftUI") && !starts(n, "_$s7SwiftUI3TabV") && !starts(n, "_$s7SwiftUI4ViewPAAE19highPriorityGesture_9including")
+            && sys.has(kSwiftUI, n)) { released.insert(n); forced.erase(n); }
+    // iOS 17.0 to 17.3 have a FinanceKit without DataType.financialData. The compat library's value for it means orders there, and
+    // the answer is yes; ChatGPT then calls authorizationStatus(), which is missing. The question has to go where the value comes from.
+    const std::string kFinance = "/System/Library/Frameworks/FinanceKit.framework/FinanceKit", kFinanceStore = "_$s10FinanceKit0A5StoreC";
+    std::unordered_set<std::string> finance;
+    if (newer && !sys.has(kFinance, kFinanceStore + "8DataTypeO09financialD0yA2EmFWC"))
+        finance = {kFinanceStore + "8DataTypeOMa", kFinanceStore + "15isDataAvailableySbAC0E4TypeOFZ"};
+    // libc++ passes on more of libc++abi in iOS 18 than before (Meta AI's __cxa_increment_exception_refcount): straight from there.
+    const std::string kCxx = "/usr/lib/libc++.1.dylib", kCxxAbi = "/usr/lib/libc++abi.dylib";
+    auto fromCxxAbi = [&](const Import &e) {
+        return newer && e.library == kCxx && sys.listed(kCxx) && !sys.has(kCxx, e.name) && !inExports(e.name) && sys.has(kCxxAbi, e.name);
+    };
     // Patched by an older version, whose library had what this one leaves to iOS 16: the library that has it.
     auto returnedTo = [&](const Import &e) -> std::string {
         const std::string &n = e.name;
+        if (e.library == S.compatPath && released.count(n)) return kSwiftUI;
         if (e.library != S.compatPath || inExports(n) || reexported(n)) return "";
         for (auto &l : libs) if (l != S.compatPath && sys.has(l, n)) return l;
         for (auto &o : found.overlay) if (o.second.count(n)) return "/usr/lib/swift/libswift" + o.first + ".dylib";
         if (starts(n, "_$s")) for (auto &o : sys.overlays()) if (sys.has(o, n)) return o;
         return "";
     };
-    bool needsSwiftUI = false;
+    bool needsSwiftUI = false, needsCxxAbi = false;
 
     std::set<std::string> directOverlays;
-    std::unordered_set<std::string> forced = S.forced;
     for (auto &e : info.entries) {
         if (!linked(e)) continue;
+        if (fromCxxAbi(e)) needsCxxAbi = true;
         if (!e.weak && !(forced.count(e.name) && inExports(e.name))) {
             std::string leaf = encore_library_leaf(e.library);
             if (inOverlay(leaf, e.name) && !inExports(e.name) && !reexportOverlays.count(leaf)) directOverlays.insert(leaf);
@@ -300,12 +394,13 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
         std::string moved = movedProvider(e);
         if (moved.empty() && !overlayLeaf(returnedTo(e)).empty()) moved = returnedTo(e);
         if (moved == kSwiftUI) needsSwiftUI = true;
-        else if (!moved.empty() && !reexportOverlays.count(overlayLeaf(moved))) directOverlays.insert(overlayLeaf(moved));
+        else if (!moved.empty() && (newer || !reexportOverlays.count(overlayLeaf(moved)))) directOverlays.insert(overlayLeaf(moved));
     }
 
     std::vector<std::string> wanted = {S.compatPath}, added;
     for (auto &leaf : directOverlays) wanted.push_back("/usr/lib/swift/libswift" + leaf + ".dylib");
     if (needsSwiftUI) wanted.push_back(kSwiftUI);
+    if (needsCxxAbi) wanted.push_back(kCxxAbi);
     std::map<std::string, uint32_t> ordinalOf;
     for (size_t i = 0; i < libs.size(); i++) ordinalOf.emplace(libs[i], (uint32_t)i + 1);
     for (auto &path : wanted) if (ordinalOf.emplace(path, (uint32_t)(libs.size() + added.size() + 1)).second) added.push_back(path);
@@ -329,10 +424,38 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
 
     std::string own;                                         // this library's own name
     eachCommand(original, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == LC_ID) own = encore_library_leaf(cstring(original, at + load<uint32_t>(original, at + 8))); });
+    // encore-ipa: apps lay a Section out themselves, with the field that it has from iOS 17 on, before iOS 26. Encore's own has
+    // the field; Encore swaps it in at launch, but not in every app.
+    const std::string section = "_$s7SwiftUI7SectionV";
+    auto newerSection = [&](const std::string &name) { return "_$s7EncoreX7SectionV" + name.substr(section.size()); };
+    bool swapsSection = false;
+    for (auto &e : info.entries) if (starts(e.name, "_$s7SwiftUI7SectionV6create10isExpanded")) swapsSection = true;
+    for (auto &e : info.entries) if (starts(e.name, section.c_str()) && !inExports(newerSection(e.name))) swapsSection = false;
+    if (newer && swapsSection) {                             // all of it or nothing: they are two types
+        bool complete = true;
+        for (auto &e : info.entries) if (starts(e.name, section.c_str()) && !native(e.library, e.name)) complete = false;
+        if (complete) swapsSection = false;
+    }
+
     for (auto &e : info.entries) {
+        if (newer && linked(e) && !native(e.library, e.name)) {
+            auto older = kOlder.find(e.name);
+            if (older != kOlder.end() && native(e.library, older->second) && older->second.size() <= e.name.size()) {
+                memset(data.data() + e.nameOffset, 0, e.name.size());
+                memcpy(data.data() + e.nameOffset, older->second.data(), older->second.size());
+                e.name = older->second;
+                continue;
+            }
+        }
         auto it = kRenamed.find(e.name);
-        if (it == kRenamed.end()) continue;
-        std::string replacement = it->second;
+        // encore-ipa: EncoreExtra's replacement for something EncoreApps16 has too.
+        std::string preferred = starts(e.name, "_$s") ? "_$E" + e.name.substr(3) : "";
+        if (swapsSection && starts(e.name, section.c_str())) preferred = newerSection(e.name);
+        if (!preferred.empty() && !inExports(preferred)) preferred.clear();
+        if (it == kRenamed.end() && preferred.empty()) continue;
+        std::string replacement = preferred.empty() ? it->second : preferred;
+        // The system's own does, except where the replacement adds something to it on every iOS.
+        if (native(e.library, e.name) && !(swapsSection && starts(e.name, section.c_str())) && !(preferred.empty() && kRenamedAlways.count(e.name))) continue;
         // An app on iOS 16's SwiftUI told that its minimum is available would reach newer SwiftUI that is not there.
         if (e.name == "__availability_version_check" && !widget) {
             if (kPerception.count(own)) replacement = "_encore_observation_check";
@@ -350,13 +473,24 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     std::set<std::string> tuBases;
     for (auto &e : info.entries) if (ends(e.name, "Tu")) tuBases.insert(e.name.substr(0, e.name.size() - 2));
 
-    auto overlayOrdinal = [&](const std::string &path) { return reexportOverlays.count(overlayLeaf(path)) ? compat : ordinalOf.at(path); };
+    auto overlayOrdinal = [&](const std::string &path) {
+        // Through the compat library its own copy would be found first.
+        if (newer) { auto it = ordinalOf.find(path); if (it != ordinalOf.end()) return it->second; }
+        return reexportOverlays.count(overlayLeaf(path)) ? compat : ordinalOf.at(path);
+    };
     for (auto &e : info.entries) {
         if (!linked(e)) continue;
         const std::string leaf = encore_library_leaf(e.library); const std::string &n = e.name;
         if (kSplitOverlays.count(leaf) && S.splitOverlaySymbols.count(n)) { if (e.weak) setWeak(data, e, false); continue; }
         if (std::string back = returnedTo(e); !back.empty()) { setOrdinal(data, e, overlayLeaf(back).empty() ? ordinalOf.at(back) : overlayOrdinal(back)); continue; }
+        if (fromCxxAbi(e)) { setOrdinal(data, e, ordinalOf.at(kCxxAbi)); report.redirected++; continue; }
+        if (e.library == kFinance && finance.count(n) && inExports(n)) { setOrdinal(data, e, compat); report.redirected++; continue; }
         if (e.weak) {
+            if (foreignRequirement(e.library, n)) continue;
+            if (newer) {
+                std::string moved = movedProvider(e);
+                if (!moved.empty()) { setOrdinal(data, e, overlayOrdinal(moved)); report.redirected++; continue; }
+            }
             if (e.library != S.compatPath && isSystem(e.library) && inExports(n) && !sys.has(e.library, n)) { setOrdinal(data, e, compat); report.redirected++; }
             else { std::string moved = movedProvider(e); if (!moved.empty()) { setOrdinal(data, e, overlayOrdinal(moved)); report.redirected++; } }
             continue;
@@ -368,11 +502,16 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
         if (forced.count(n) && inExports(n)) { setOrdinal(data, e, compat); report.redirected++; continue; }
         bool overlay = inOverlay(leaf, n);
         if (!missingHere(e, leaf, overlay)) continue;
+        if (foreignRequirement(e.library, n)) { setWeak(data, e, true); report.weakened++; continue; }
+        if (newer) {
+            std::string moved = movedProvider(e);
+            if (!moved.empty()) { setOrdinal(data, e, overlayOrdinal(moved)); report.redirected++; continue; }
+        }
         if (inExports(n)) { setOrdinal(data, e, compat); report.redirected++; continue; }
         if (overlay) { setOrdinal(data, e, overlayOrdinal("/usr/lib/swift/libswift" + leaf + ".dylib")); report.redirected++; continue; }
         std::string moved = movedProvider(e);
         if (!moved.empty()) { setOrdinal(data, e, overlayOrdinal(moved)); report.redirected++; continue; }
-        // Async function pointer / its async function, missing on iOS 16: NULL is fatal (the caller reads the
+        // Async function pointer / its async function, missing on this iOS: NULL is fatal (the caller reads the
         // pointer's context size at offset 4 and tail-calls it), so point them at a generic nil-returning stub.
         if (ends(n, "Tu") && inExports("_encore_async_fp_stub") && n.size() >= 21) {
             const std::string rep = "_encore_async_fp_stub";
@@ -496,9 +635,11 @@ bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const
     auto known = [](const std::map<std::string, std::unordered_set<std::string>> &m, const std::string &leaf, const std::string &n) {
         auto it = m.find(leaf); return it != m.end() && it->second.count(n) != 0;
     };
+    const bool newer = encore_system_is_newer(sys);
     for (auto &e : info.entries) {
         if (e.weak || e.ordinal < 1 || e.ordinal > info.libraries.size() || !isSystem(e.library)) continue;
         const std::string leaf = encore_library_leaf(e.library), &n = e.name;
+        if (newer && sys.listed(e.library) && sys.has(e.library, n)) continue;
         if (S.splitOverlaySymbols.count(n)) continue;
         // A strong system import absent on iOS 16 (or named by the probe/catalog) aborts dyld unless rewritten.
         if (known(found.missing, leaf, n) || S.catalog.count(leaf + "\t" + n) ||

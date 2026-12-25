@@ -41,8 +41,15 @@ struct RewriteSettings {
     std::string compatPath;                                  // install name to load
     std::unordered_set<std::string> compatExports, forced, splitOverlaySymbols;
     std::vector<std::string> reexportedLibraries;            // by the compat library
+    std::vector<std::string> companions;                     // files it re-exports from its own folder: their exports are in compatExports
     std::unordered_set<std::string> catalog;                 // "leaf\tsymbol"
+    // The compat library's descriptors of protocol requirements -> the names of the protocol each one lies in.
+    std::map<std::string, std::vector<std::string>> requirementOwners;
 };
+
+// Whether this is iOS 17 or later. The compat library was made for iOS 16 and has its own copy of nearly everything iOS 17 added; there
+// the system's own is used instead, and the compat library only for what the system lacks.
+bool encore_system_is_newer(ExportSource &exports);
 
 struct RewriteReport { int redirected = 0, weakened = 0, standIns = 0; bool addedLibrary = false; };
 
@@ -70,3 +77,5 @@ Bytes encore_present_libraries(const Bytes &original, ExportSource &exports, boo
 bool encore_requires(const Bytes &original, const std::map<std::string, std::string> &paths);
 // Exported names and re-exported libraries of a Mach-O file (the compat library).
 void encore_read_library(const Bytes &data, std::unordered_set<std::string> &exports, std::vector<std::string> &reexports);
+// Adds the library's descriptors of protocol requirements to RewriteSettings::requirementOwners.
+void encore_read_requirements(const Bytes &data, std::map<std::string, std::vector<std::string>> &owners);
