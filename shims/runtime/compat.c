@@ -557,8 +557,8 @@ static enc_type_lookup enc_hook_type_by_name(size_t request, const char *name, s
 // it for the Objective-C protocol (ProtocolDescriptorRef with the low tag bit), which has none.
 static const void *(*enc_orig_existential)(size_t, const void *, size_t, const uintptr_t *);
 static const void *enc_existential(size_t constraint, const void *superclass, size_t count, const uintptr_t *protocols) {
-    uintptr_t copy[count > 16 ? 1 : count + 1];
-    if (count <= 16) {
+    uintptr_t copy[count > 1000 ? 1 : count + 1];
+    if (count <= 1000) {
         int changed = 0;
         for (size_t i = 0; i < count; i++) {
             copy[i] = protocols[i];

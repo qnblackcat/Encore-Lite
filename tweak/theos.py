@@ -123,6 +123,18 @@ def skip(d, address, names):
     struct.pack_into('<%dI' % len(initializers), d, start, *initializers)
 
 
+def long_compositions(d, address):
+    """enc_existential() of shims/runtime/compat.c takes Objective-C protocols for what they are only in types of up to 16 protocols.
+    Strava has one of 37, which then gets room for more witness tables than its code left. Let it be up to 1000, as in the source."""
+    text = next(s for s in sections(d) if s[0] == '__text')
+    start = address['_enc_existential'] - text[1] + text[3]
+    for at, old, count in ((0x30, 0xf1004508, 1001),            # subs x8, x8, #17 (then b.lo)
+                           (0x9c, 0xf1004108, 1000)):           # subs x8, x8, #16 (then b.hi)
+        if struct.unpack_from('<I', d, start + at)[0] != old:
+            fail('enc_existential is not as expected')
+        struct.pack_into('<I', d, start + at, 0xf1000108 | count << 10)
+
+
 def for_ios16(path):
     """What places custom symbols is Encore16.dylib's, which knows the SFSymbols tweak (shims/mobile/SymbolTransforms.m)."""
     if hashlib.sha256(path.read_bytes()).hexdigest() != APPS16:
@@ -130,6 +142,7 @@ def for_ios16(path):
     d = bytearray(path.read_bytes())
     address = {line.split()[-1]: int(line[:16], 16) for line in run('nm', path).splitlines() if line[0] != ' '}
     skip(d, address, ['_EncoreInstallSymbolTransforms'])
+    long_compositions(d, address)
     add_load(d, '@loader_path/Encore16.dylib', LC_REEXPORT_DYLIB)
     pass_on_iterators(d)
     path.write_bytes(d)
@@ -155,6 +168,7 @@ def for_ios17(path):
     text = next(s for s in sections(d) if s[0] == '__text')
     offset = lambda value: value - text[1] + text[3]
     skip(d, address, SKIPPED)
+    long_compositions(d, address)
     # Type names: ask iOS first, as its Swift knows packs. enc_hook_type_by_name() asks encore_resolve_type_name() before and after
     # it does; the first call becomes `mov w0, #0` (not resolved).
     hook, resolve = address['_enc_hook_type_by_name'], address['_encore_resolve_type_name']
@@ -217,19 +231,19 @@ def libraries():
     companion(folder / 'Encore16.dylib', [source / 'Touches.mm', source / 'Pictures.mm', HERE / 'CodePages.m', HERE / 'TextRedraw.m',
                                            ROOT / 'shims/mobile/SymbolTransforms.m'],
               [HERE / 'Iterators.swift', HERE / 'TabChoice.swift', source / 'Replacements.swift'],
-              [HERE / 'LockedCameraCapture.swift', source / 'DockKit.swift'])
+              [HERE / 'LockedCameraCapture.swift', source / 'DockKit.swift', source / 'WorkoutKit.swift'])
     companion(folder / 'ios17/Encore17.dylib', [HERE / 'ios17/Encore17.m', HERE / 'CodePages.m', HERE / 'TextRedraw.m'],
               [HERE / 'Iterators.swift', HERE / 'TabChoice.swift', HERE / 'ios17/Storefront.swift'], [HERE / 'LockedCameraCapture.swift'], *places)
 
 
-def jobs(root, system):
-    """As in build.py."""
+def jobs(root, system, state):
+    """As in build.py. encore-patch also starts when the control app leaves a request (tweak/manager)."""
     def job(label, program, **more):
         path = LAYOUT / ('Library/LaunchDaemons/%s.plist' % label)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(plistlib.dumps(dict(Label=label, ProgramArguments=program, RunAtLoad=True, UserName='root', **more)))
     job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'], KeepAlive=True)
-    job('dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application'],
+    job('dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', state + '/requests'],
         StartInterval=1800, ProcessType='Interactive', StandardOutPath=root + '/var/log/encore-patch.log',
         StandardErrorPath=root + '/var/log/encore-patch.log', EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'})
 
@@ -248,7 +262,7 @@ def main():
     for name in ('usr/libexec/encore-lite/widget-memory', TWEAKS + 'EncoreUIKit16.dylib', TWEAKS + 'EncoreUIKit16.plist'):
         (LAYOUT / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(PACKAGE / name, LAYOUT / name)
-    jobs(root, system)
+    jobs(root, system, state)
     (LAYOUT / 'DEBIAN').mkdir()
     for name in ('preinst', 'postinst', 'prerm', 'postrm'):
         script = LAYOUT / 'DEBIAN' / name
