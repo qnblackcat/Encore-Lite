@@ -66,7 +66,7 @@ static BOOL held(id application) {
     // It opens all the same, and most likely closes at once: say why.
     else explain([NSString stringWithFormat:@"“%@” Could Not Be Adapted", name],
                  [NSString stringWithFormat:@"It will probably close right away. Keep the phone unlocked: Encore Lite tries again within half an hour. "
-                                            "If this stays, use Export Logs in the Encore Lite app.\n\n%@", failure], nil);
+                                            "If this stays, see var/log/encore-patch.log in the jailbreak's folder.\n\n%@", failure], nil);
     return waits;
 }
 
