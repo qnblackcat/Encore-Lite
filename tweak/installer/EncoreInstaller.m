@@ -16,9 +16,6 @@ static NSString *const kVersion = @"18.7", *const kBuild = @"22H20";
 
 static BOOL enabled(void) { return access("/private/var/tmp/encore-installer.off", F_OK) != 0; }
 
-// Apps from decrypt.day (tweak/store) are installed with the version spoof off.
-static BOOL installs(void) { return enabled() || access("/private/var/tmp/encore-decryptday.on", F_OK) == 0; }
-
 static IMP hook(Class cls, const char *name, id block) {
     Method m = cls ? class_getInstanceMethod(cls, sel_registerName(name)) : NULL;
     return m ? method_setImplementation(m, imp_implementationWithBlock(block)) : NULL;
@@ -36,7 +33,7 @@ static BOOL thirdParty(id bundle) {
 static BOOL watchLayoutTest(id version) { return [[version description] isEqual:@"2.9.9"]; }
 
 static BOOL allow(BOOL answer, id bundle, id version, NSError *__autoreleasing *error) {
-    if (answer || watchLayoutTest(version) || !installs() || !thirdParty(bundle)) return answer;
+    if (answer || watchLayoutTest(version) || !enabled() || !thirdParty(bundle)) return answer;
     if (error) *error = nil;
     return YES;
 }

@@ -479,9 +479,7 @@ static void relocate(NSString *app, std::vector<Change> &changes) {
 
 // ---------------------------------------------------------------------------------------------- installed apps
 
-// `decrypted`: the control app installed it from decrypt.day (tweak/app/Install.m). It has no encryption to know it by, and its
-// signatures do not fit the decrypted code: also one for iOS 16 has to be signed again. `waits`: that is still to be done.
-struct App { NSString *path, *identifier, *name, *version, *minimum, *executable; int major; bool decrypted, waits; };
+struct App { NSString *path, *identifier, *name, *version, *minimum, *executable; int major; };
 enum Condition { Store, Patched, Foreign, Unreadable };
 
 static NSString *recordFolder(NSString *identifier) { return [[kState stringByAppendingPathComponent:@"apps"] stringByAppendingPathComponent:identifier]; }
@@ -502,11 +500,8 @@ static std::vector<App> installedApps() {
         for (NSString *n in [fm contentsOfDirectoryAtPath:folder error:nil]) {
             if (![n.pathExtension isEqual:@"app"]) continue;
             NSString *path = [folder stringByAppendingPathComponent:n]; NSDictionary *i = infoOf(path);
-            App a = {path, text(i[@"CFBundleIdentifier"]), text(i[@"CFBundleDisplayName"] ?: i[@"CFBundleName"]), text(i[@"CFBundleVersion"]), text(i[@"MinimumOSVersion"]), text(i[@"CFBundleExecutable"]), 0, false, false};
+            App a = {path, text(i[@"CFBundleIdentifier"]), text(i[@"CFBundleDisplayName"] ?: i[@"CFBundleName"]), text(i[@"CFBundleVersion"]), text(i[@"MinimumOSVersion"]), text(i[@"CFBundleExecutable"]), 0};
             a.major = a.minimum.intValue;
-            NSDictionary *record = a.identifier.length ? recordOf(a.identifier) : nil;
-            a.waits = a.identifier.length && marked(a.identifier, path);
-            a.decrypted = a.waits || ([record[@"decrypted"] boolValue] && [path isEqual:record[@"path"]] && [a.version isEqual:record[@"version"]]);
             if (!a.name.length) a.name = n.stringByDeletingPathExtension;
             if (a.identifier.length && a.executable.length && ![a.identifier hasPrefix:@"com.apple."]) out.push_back(a);
         }
@@ -534,8 +529,7 @@ static Condition conditionOf(const App &a) {
         }
         at += c[1];
     }
-    if (a.waits) return Store;
-    return patched || a.decrypted ? Patched : Foreign;                     // Foreign: decrypted by something else, or on another library
+    return patched ? Patched : Foreign;                     // Foreign: decrypted by something else, or on another library
 }
 static App findApp(NSString *identifier) {
     for (auto &a : installedApps()) if ([a.identifier isEqual:identifier]) return a;
@@ -802,7 +796,7 @@ static void patchApp(const App &a, bool settle = false) {
         if (!main) fail(@"its program could not be rewritten");
         int unsettled = 0; NSMutableSet *changing = [NSMutableSet set];
         for (auto &c : changes) [changing addObject:c.path];
-        if (kEmbeds && !a.decrypted) for (NSString *rel in storeLibraries(a, changing)) @autoreleasepool {
+        if (kEmbeds) for (NSString *rel in storeLibraries(a, changing)) @autoreleasepool {
             Bytes plain = readFile([copy stringByAppendingPathComponent:rel]);
             if (!encore_is_encrypted(plain)) { say(@"  %@: signed again", rel); Signing s = signingFor(plain); changes.push_back({rel, std::move(plain), s}); continue; }
             if (signsEverything() && !settle) fail(@"%@ is still encrypted", rel);
@@ -817,32 +811,30 @@ static void patchApp(const App &a, bool settle = false) {
 
         // Keep the App Store files, then swap. The record is complete before the first file changes.
         NSString *record = recordFolder(a.identifier), *originals = [record stringByAppendingPathComponent:@"originals"];
-        remove(record); makeFolder(originals); chmod(originals.fileSystemRepresentation, 0700); chmod(kState.fileSystemRepresentation, 0755);
+        remove(record); makeFolder(originals); chmod(kState.fileSystemRepresentation, 0700);
         for (NSString *rel in names) {
             NSString *to = [originals stringByAppendingPathComponent:rel]; makeFolder(to.stringByDeletingLastPathComponent);
             if (copyfile([a.path stringByAppendingPathComponent:rel].fileSystemRepresentation, to.fileSystemRepresentation, nullptr, COPYFILE_ALL | COPYFILE_CLONE)) fail(@"cannot keep %@: %s", rel, strerror(errno));
         }
         NSMutableArray *embedded = [NSMutableArray array];
         for (auto &l : libraries) [embedded addObject:@(fileName(l).c_str())];
-        if (kEmbeds && !signOnly) [embedded addObjectsFromArray:markersOf(a.identifier)];
+        if (kEmbeds) [embedded addObjectsFromArray:markersOf(a.identifier)];
         NSDictionary *entry = @{@"path": a.path, @"version": a.version, @"files": names, @"embedded": embedded,
                                 @"library": kEmbeds ? digestOf(embedded) : sha256(kCompat), @"adapter": adapterOf(settings), @"allSigned": @(unsettled), @"date": NSDate.date};
         if (![entry writeToFile:[record stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
         stopApp(a);
         try {
-            if (embedded.count) embed(a, embedded);
+            embed(a, embedded);
             for (NSString *rel in names) @autoreleasepool {
                 NSString *to = [a.path stringByAppendingPathComponent:rel]; struct stat st;
                 if (stat(to.fileSystemRepresentation, &st)) fail(@"%@ disappeared", rel);
                 Bytes b = readFile([copy stringByAppendingPathComponent:rel]);
                 writeFile(to, b.data(), b.size(), &st);
             }
-            if (a.waits && unlink(waitingMark(a.identifier).fileSystemRepresentation)) fail(@"cannot remove the mark: %s", strerror(errno));
         } catch (const std::exception &) { putBack(a, entry); throw; }
         say(@"  done");
     } catch (...) {                         // the reason is often in the helper's log: keep the last one
         copyfile(log.fileSystemRepresentation, kDecryptLog.fileSystemRepresentation, nullptr, COPYFILE_DATA);
-        chmod(kDecryptLog.fileSystemRepresentation, 0644);       // the control app exports it, and it is not root
         remove(work); throw;
     }
     remove(work);
@@ -853,9 +845,7 @@ static void restoreApp(NSString *identifier) {
     if (!record) fail(@"no App Store files kept for %@", identifier);
     App a = findApp(identifier);
     if (!describes(record, a)) { remove(recordFolder(identifier)); fail(@"%@ was reinstalled or updated since; nothing to restore", a.name); }
-    if (a.decrypted && a.major < 17) fail(@"%@ was only signed again, and does not open without that", a.name);
     stopApp(a);
-    if (a.decrypted) { makeFolder(waitingMark(identifier).stringByDeletingLastPathComponent); [NSData.data writeToFile:waitingMark(identifier) atomically:NO]; }
     putBack(a, record);
     remove(recordFolder(identifier));
     say(@"%@ is back to its App Store files", a.name);
@@ -979,7 +969,7 @@ static void setSkipped(NSString *identifier, bool skipped) {
 }
 
 static int lockState() {                    // one run at a time
-    makeFolder(kState); chmod(kState.fileSystemRepresentation, 0755);   // the control app (mobile) reads records; originals stay 0700
+    makeFolder(kState); chmod(kState.fileSystemRepresentation, 0700);
     int fd = open([kState stringByAppendingPathComponent:@"lock"].fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0 || flock(fd, LOCK_EX)) fail(@"cannot lock %@ (run as root)", kState);
     return fd;

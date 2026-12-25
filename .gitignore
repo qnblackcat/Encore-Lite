@@ -2,6 +2,10 @@
 *.iml
 .idea/
 build/
+# made by the Theos build (tweak/theos.py)
+/layout/
+/packages/
+/.theos/
 local/
 *.ipa
 *.deb
