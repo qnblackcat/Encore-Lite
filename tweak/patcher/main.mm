@@ -106,6 +106,9 @@ static NSString *const kMarkers = @"encore27/show-jailbreak";              // ne
 static NSString *const kWork = @"/private/var/tmp";
 static NSString *const kApps = @"/var/containers/Bundle/Application";
 static NSString *const kLaunchState = @"/private/var/tmp/encore-launch.plist";    // read by EncoreLaunch in SpringBoard: launch/Waiting.h
+// What the control app (tweak/app/EncoreLite.m) asks for: a file here for each app, with "adapt", "leave" and so on in it
+// (serveRequests). launchd starts this program when one appears.
+static NSString *const kChoices = @"/private/var/tmp/encore-choices";
 
 [[noreturn]] static void fail(NSString *format, ...) {
     va_list args; va_start(args, format);
@@ -557,10 +560,9 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
         } catch (const std::runtime_error &e) {
             if (verbose) say(@"  %@: left as it is (%@)", rel, why(e));
             Bytes original = prepared ? prepare() : readFile(path);
-            // A binary the rewriter never changes (no chained fixups: an Objective-C or prebuilt SDK framework) keeps its
-            // original file. Encrypted is fine there: it was not re-signed, so iOS still decrypts it at runtime as the App
-            // Store delivered it. Only a chained-fixup binary we must edit but cannot read (still encrypted) is fatal, and an
-            // extension is skipped rather than blocking the whole app.
+            // A binary that needs nothing from us (an Objective-C or prebuilt SDK framework) keeps its original file. Encrypted
+            // is fine there: it was not re-signed, so iOS still decrypts it at runtime as the App Store delivered it. Only one
+            // we must edit but cannot read (still encrypted) is fatal, and an extension is skipped rather than blocking the whole app.
             if (encore_is_encrypted(original) && [rel rangeOfString:@".appex/"].location == NSNotFound
                     && (encore_needs_rewrite(original, settings, found, exports) || (embedded && encore_requires(original, embeddedPaths(rel, exports)))))
                 fail(@"%@ is still encrypted", rel);
@@ -1185,14 +1187,16 @@ static void report() {
 // Tells EncoreLaunch which apps not to hold back, although they are as the App Store delivered them: those the user restored, and
 // those that failed `tries` times, with the reason. Paths, because an update of an app has another one and is new again.
 static void publish(const std::vector<App> &apps, NSArray *skipped, NSDictionary *failures, int tries) {
-    NSMutableArray *left = [NSMutableArray array]; NSMutableDictionary *failed = [NSMutableDictionary dictionary];
+    NSMutableArray *left = [NSMutableArray array]; NSMutableDictionary *failed = [NSMutableDictionary dictionary], *names = [NSMutableDictionary dictionary];
     for (auto &a : apps) {
+        names[a.identifier] = a.name;
         NSDictionary *failure = failures[a.identifier];
         if ([skipped containsObject:a.identifier]) [left addObject:a.path];
         else if ([failure[@"build"] isEqual:buildOf(a)] && [failure[@"tries"] intValue] >= tries) { [left addObject:a.path]; failed[a.path] = text(failure[@"reason"]); }
     }
     [@{@"left": left, @"failed": failed} writeToFile:kLaunchState atomically:YES];
     chmod(kLaunchState.fileSystemRepresentation, 0644);
+    [names writeToFile:statePath(@"names.plist") atomically:YES];       // of what is installed, for the list in the control app
     report();
 }
 static void publishNow() {
@@ -1265,16 +1269,16 @@ static void clearLogs() {
     say(@"logs cleared");
 }
 
-// The control app asks by leaving a file here, named after the app, that says "patch", "restore", "discard" (the kept files)
-// or "libraries" (copy ours into it again). Or one that says "clear-logs", or "clean", for what a run that was cut off left in kWork:
-// automaticPass has just removed that when it gets here. launchd watches the folder. It belongs to mobile, so whatever is in it is only a wish: nothing else can be asked for, and only for installed apps.
-static NSString *const kRequests = [kState stringByAppendingPathComponent:@"requests"];
+// The control app asks by leaving a file in kChoices, named after the app, that says "adapt" (patch it, or update its patch), "leave"
+// (as the App Store delivers it, from now on), "discard" (the kept files) or "libraries" (copy ours into it again). Or one that says
+// "clear-logs", or "clean", for what a run that was cut off left in kWork: automaticPass has just removed that when it gets here.
+// Anyone may write there, so whatever is in it is only a wish: nothing else can be asked for, and only for installed apps.
 // While this file is there, an app that is patched already is only updated when that is asked for. The control app makes and removes
 // it, which starts a run.
-static NSString *const kManual = [kRequests stringByAppendingPathComponent:@".manual"];
+static NSString *const kManual = [kChoices stringByAppendingPathComponent:@".manual"];
 static bool manualUpdates() { struct stat st; return !lstat(kManual.fileSystemRepresentation, &st); }
 static NSArray<NSString *> *requests() {
-    NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:kRequests error:nil];
+    NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:kChoices error:nil];
     return [names filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF BEGINSWITH '.'"]];         // .x: being written
 }
 static int sUpdated = 0;                    // by themselves, since the last notification about that
@@ -1283,7 +1287,14 @@ static void tellFailure(const App &a, bool update, NSString *reason, bool again)
            [NSString stringWithFormat:@"%@.%@%@", reason, update ? @" It keeps its older patch." : @"", again ? @" It will be tried again by itself." : @""]);
 }
 static void serve(NSString *identifier, NSString *action) {
-    if ([action isEqual:@"restore"]) { restoreApp(identifier, true); return; }
+    if ([action isEqual:@"leave"]) {
+        if (recordOf(identifier) && conditionOf(findApp(identifier)) != Store) restoreApp(identifier, true);
+        else { findApp(identifier); setSkipped(identifier, true); say(@"%@: left alone from now on", identifier); }
+        NSString *file = statePath(@"failures.plist");
+        NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:file];
+        [failures removeObjectForKey:identifier]; [failures writeToFile:file atomically:YES];
+        return;
+    }
     if ([action isEqual:@"discard"]) { discardKept(findApp(identifier)); return; }
     if ([action isEqual:@"clean"]) return;
     if ([action isEqual:@"clear-logs"]) { clearLogs(); return; }
@@ -1319,12 +1330,12 @@ static void serve(NSString *identifier, NSString *action) {
 }
 static void serveRequests() {
     for (NSString *identifier in requests()) @autoreleasepool {
-        NSString *path = [kRequests stringByAppendingPathComponent:identifier]; char what[16] = {0}; struct stat st;
+        NSString *path = [kChoices stringByAppendingPathComponent:identifier]; char what[16] = {0}; struct stat st;
         int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         if (fd >= 0) { if (fstat(fd, &st) || !S_ISREG(st.st_mode) || read(fd, what, sizeof what - 1) < 0) what[0] = 0; close(fd); }
         remove(path);                       // first, so that a request that ends badly is not repeated
         NSString *action = [@(what) ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (![@[@"patch", @"restore", @"discard", @"clean", @"libraries", @"clear-logs"] containsObject:action]) continue;
+        if (![@[@"adapt", @"leave", @"discard", @"clean", @"libraries", @"clear-logs"] containsObject:action]) continue;
         say(@"%@: asked for: %@", identifier, action);
         NSString *error = @"";
         try { serve(identifier, action); } catch (const std::exception &e) { error = why(e); say(@"%@: %@", identifier, error); }
@@ -1453,7 +1464,7 @@ static int lockState() {                    // one run at a time
     for (NSString *identifier in [NSFileManager.defaultManager contentsOfDirectoryAtPath:statePath(@"apps") error:nil])
         chmod([recordFolder(identifier) stringByAppendingPathComponent:@"originals"].fileSystemRepresentation, 0700);
     chmod(kState.fileSystemRepresentation, 0755);
-    makeFolder(kRequests); (void)lchown(kRequests.fileSystemRepresentation, 501, 501);       // mobile
+    mkdir(kChoices.fileSystemRepresentation, 0777); chmod(kChoices.fileSystemRepresentation, 0777);     // launchd watches it, the control app writes there
     int fd = open([kState stringByAppendingPathComponent:@"lock"].fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0 || flock(fd, LOCK_EX)) fail(@"cannot lock %@ (run as root)", kState);
     return fd;
@@ -1485,6 +1496,10 @@ int main(int argc, char **argv) {
                 MetallibResult r = encore_retarget_metallib(readFile(args[2]));
                 say(@"%d converted, %d left", r.converted, r.failed); for (auto &w : r.reasons) say(@"  %s", w.c_str());
                 if (!r.data.empty()) writeFile(args[3], r.data.data(), r.data.size(), nullptr);
+                return 0;
+            }
+            if ([command isEqual:@"chain"] && argc == 4) {      // tweak/tests/classic_fixups.py
+                Bytes b = encore_chain_fixups(readFile(args[2])); writeFile(args[3], b.data(), b.size(), nullptr);
                 return 0;
             }
             if ([command isEqual:@"rewrite"] && argc >= 6) {

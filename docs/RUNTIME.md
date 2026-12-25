@@ -507,6 +507,20 @@ Found for 0.4.5:
 - An app that freezes where it asks for Apple Pay (`canMakePaymentsUsingNetworks:`) waits for iOS's `passd`. In issue 6 that process was
   stuck itself, the same one for 90 minutes. Restarting the phone helps; nothing here is involved.
 
+Found for 0.4.6:
+
+- A function iOS 16 lacks that returns an array, a set or a dictionary answered with NULL, and the caller read the count from there. It
+  answers with an empty one now (`MissingFunctions.c`, by yxm9264; Claude 1.261223, issue 9).
+- `LAContext` ends the app when asked about a policy it does not know (iOS 18's companion policies). It says "not available" now
+  (`LocalAuthPolicy.m`, by yxm9264; Claude).
+- `os_unfair_lock_lock_with_flags` and the `os_sync_...` functions (`NewerSystem.c`). Unreal Engine takes every lock with the first (Tesla).
+  Other functions the system library lacks stay NULL, which is what code compares with; they were taken for data before (`MissingData.c`).
+- iOS 16 compares the code of a shader with the SHA-256 next to it and ends the app with "Corrupted library". Tesla's shaders were changed
+  after they were compiled. A library that an app has in memory gets the right one, and is converted for iOS 16's compiler like the
+  files are (`MetalVersions.m`, `RetargetMetallib.cpp`).
+- GitHub's programs have `LC_DYLD_INFO` opcodes. The adapter turns them into chained fixups (`tweak/patcher/chained.cpp`), and three
+  run-time passes look at the second table of functions such programs have (`__la_symbol_ptr`).
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
 photo picker is always a sheet, map features cannot be selected, and there are no function plots.

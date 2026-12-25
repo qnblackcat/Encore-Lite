@@ -247,6 +247,14 @@ ImportTable encore_parse_imports(const Bytes &d) {
         if (isLoad(cmd)) t.libraries.push_back(cstring(d, at + load<uint32_t>(d, at + 8)));
         else if (cmd == LC_CHAINED) fixups = load<uint32_t>(d, at + 8);
     });
+    if (!fixups && encore_has_classic_fixups(d)) {
+        encore_classic_imports(d, [&](const std::string &name, int ordinal, bool weak) {
+            Import e{name, "", 0, 0, (uint32_t)ordinal, 0, weak};
+            if (ordinal >= 1 && (size_t)ordinal <= t.libraries.size()) e.library = t.libraries[(size_t)ordinal - 1];
+            t.entries.push_back(std::move(e));
+        });
+        return t;
+    }
     if (!fixups) fail("no LC_DYLD_CHAINED_FIXUPS");
     uint64_t imports = fixups + load<uint32_t>(d, fixups + 8), symbols = fixups + load<uint32_t>(d, fixups + 12);
     uint32_t count = load<uint32_t>(d, fixups + 16), format = load<uint32_t>(d, fixups + 20);
@@ -321,9 +329,10 @@ void encore_read_requirements(const Bytes &d, std::map<std::string, std::vector<
 
 Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findings &found, ExportSource &sys, bool widget,
                            RewriteReport &report) {
+    if (encore_is_encrypted(original)) { encore_parse_imports(original); fail("still encrypted"); }
+    if (encore_has_classic_fixups(original)) fail("an older format, and nothing is missing");     // main.mm converts those that lack something
     ImportTable info = encore_parse_imports(original);
     const std::vector<std::string> libs = info.libraries;
-    if (encore_is_encrypted(original)) fail("still encrypted");
     Bytes data = std::move(original);
     const uint32_t ncmds = load<uint32_t>(data, 16), sizeofcmds = load<uint32_t>(data, 20);
 
@@ -682,7 +691,7 @@ bool encore_requires(const Bytes &d, const std::map<std::string, std::string> &p
 
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const Findings &found, ExportSource &sys) {
     ImportTable info;
-    try { info = encore_parse_imports(original); } catch (const std::runtime_error &) { return false; }   // classic binds: untouched
+    try { info = encore_parse_imports(original); } catch (const std::runtime_error &) { return false; }
     auto known = [](const std::map<std::string, std::unordered_set<std::string>> &m, const std::string &leaf, const std::string &n) {
         auto it = m.find(leaf); return it != m.end() && it->second.count(n) != 0;
     };

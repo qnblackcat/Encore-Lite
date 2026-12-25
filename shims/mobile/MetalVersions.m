@@ -1,9 +1,15 @@
 // iOS 16 compiles Metal Shading Language up to 3.0. A shader built for a newer OS fails that check inside the
 // driver, whose error path for it then copies a block with a garbage capture and crashes the app at random.
 // Answer such pipeline requests with the usual compile error before the driver sees them.
+//
+// encore-patch converts the .metallib files of an app. A game engine keeps its shaders in archives of its own and hands them over
+// in memory (Unreal Engine: Tesla), so those are converted here, by the same code, and get checksums that fit.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -41,7 +47,42 @@ static void encore_later(void (^block)(void)) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), block);
 }
 
+// RetargetMetallib.cpp: a new block of memory, or NULL when there is nothing to convert.
+extern void *encore_retarget_shaders(const void *data, size_t size, size_t *length, int *converted, int *failed);
+
+// Diagnostic: with /private/var/tmp/encore-log-metal present, what came in is written to /private/var/tmp/encore-metal.txt.
+static void encore_shader_log(size_t size, int converted, int failed) {
+    if (access("/private/var/tmp/encore-log-metal", F_OK)) return;
+    FILE *f = fopen("/private/var/tmp/encore-metal.txt", "a");
+    if (!f) return;
+    fprintf(f, "%d library of %zu bytes: %d changed, %d left\n", getpid(), size, converted, failed);
+    fclose(f);
+}
+
+static dispatch_data_t encore_older_library(dispatch_data_t data) {
+    if (!data) return nil;
+    const void *bytes = NULL;
+    size_t size = 0, length = 0;
+    int converted = 0, failed = 0;
+    __attribute__((objc_precise_lifetime)) dispatch_data_t whole = dispatch_data_create_map(data, &bytes, &size);
+    void *changed = whole && bytes ? encore_retarget_shaders(bytes, size, &length, &converted, &failed) : NULL;
+    encore_shader_log(size, converted, failed);
+    return changed ? dispatch_data_create(changed, length, NULL, DISPATCH_DATA_DESTRUCTOR_FREE) : nil;
+}
+
+static void encore_guard_libraries(Class device) {
+    SEL selector = sel_registerName("newLibraryWithData:error:");
+    Method method = class_getInstanceMethod(device, selector);
+    if (!method) return;
+    IMP original = method_getImplementation(method);
+    class_replaceMethod(device, selector, imp_implementationWithBlock(^void *(id self, dispatch_data_t data, NSError *__autoreleasing *error) {
+        dispatch_data_t older = encore_older_library(data);
+        return ((void *(*)(id, SEL, id, NSError *__autoreleasing *))original)(self, selector, older ?: data, error);
+    }), method_getTypeEncoding(method));
+}
+
 static void encore_guard_device(Class device) {
+    encore_guard_libraries(device);
     // The "new..." forms return a +1 object; passing the pointer through as void * keeps that ownership.
     // name, shape: 0 (source, error*), 1 (source, options, reflection*, error*),
     // 2 (source, handler), 3 (source, options, handler with reflection)

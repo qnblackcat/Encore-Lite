@@ -130,7 +130,7 @@ extern void actorAssertion(void) __asm__(ISOLATION);
 typedef struct {
     const struct linkedit_data_command *fixups;
     const struct segment_command_64 *link;
-    const struct section_64 *got, *constants;
+    const struct section_64 *got, *lazy, *constants;    // lazy: a second table, for functions, of older linkers
     unsigned widgetKit, intentUI, marketplaceKit, financeKit, intents, foundation, encore, uiKit, concurrency, swiftUI, network, swiftNetwork;
     unsigned gotSegment;
 } Layout;
@@ -206,14 +206,16 @@ static bool layout(const struct mach_header_64 *mh, Layout *out) {
                 const struct section_64 *records = NULL;
                 for (unsigned n = 0; n < s->nsects; ++n, ++sec) {
                     bool constants = !strncmp(sec->sectname, "__const", 16);
-                    if (!constants && (strncmp(sec->sectname, "__got", 16) ||
+                    const bool lazy = !strncmp(sec->sectname, "__la_symbol_ptr", 16) && (sec->flags & SECTION_TYPE) == S_LAZY_SYMBOL_POINTERS;
+                    if (!constants && !lazy && (strncmp(sec->sectname, "__got", 16) ||
                         (sec->flags & SECTION_TYPE) != S_NON_LAZY_SYMBOL_POINTERS)) continue;
                     if (sec->addr < s->vmaddr || sec->size > s->filesize || sec->size > s->vmsize ||
                         sec->addr - s->vmaddr > s->filesize - sec->size ||
                         sec->addr - s->vmaddr > s->vmsize - sec->size ||
                         sec->offset < s->fileoff || sec->offset - s->fileoff != sec->addr - s->vmaddr) return false;
-                    if (constants) {
-                        records = sec;
+                    if (constants || lazy) {
+                        if (lazy) out->lazy = sec;
+                        else records = sec;
                         continue;
                     }
                     out->got = sec;
@@ -388,7 +390,19 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
             free(older);
         }
         uintptr_t *bridge = NULL;
-        for (size_t i = 0; i < bytes / 8; ++i) {
+        for (size_t n = bytes / 8, i = 0, second = 0; ; ++i) {
+            if (i == n) {
+                if (second++ || !l.lazy) break;
+                bytes = l.lazy->size;
+                slots = (uintptr_t *)(l.lazy->addr + slide);
+                void *more = realloc(refs, bytes ? bytes : 1);
+                if (!more) break;
+                refs = more;
+                if (!bytes || bytes % 8 || ((uintptr_t)slots & 7) || bytes > 1024*1024 || !writable((uintptr_t)slots, bytes) ||
+                    pread(fd, refs, bytes, l.lazy->offset) != (ssize_t)bytes) break;
+                n = bytes / 8;
+                i = 0;
+            }
             if (!refs[i].bind || refs[i].addend || refs[i].reserved ||
                 refs[i].ordinal >= h->imports_count) continue;
             ChainedImport ref = chainedImport(h, refs[i].ordinal);

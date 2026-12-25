@@ -164,7 +164,7 @@ def components(jailbreak, patcher, installer, launch, store, data):
     jobs = 'Library/LaunchDaemons/%s.plist'
     files[jobs % 'dev.encore.widget-memory'] = (job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'], KeepAlive=True), 0o644)
     files[jobs % 'dev.encore.patch'] = (job(
-        'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application'], StartInterval=1800,
+        'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', system + '/private/var/tmp/encore-choices'], StartInterval=1800,
         ProcessType='Interactive', EnablePressuredExit=False, StandardOutPath=root + '/var/log/encore-patch.log',
         StandardErrorPath=root + '/var/log/encore-patch.log',
         EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}), 0o644)
@@ -211,6 +211,8 @@ def package(architecture, files):
 
 
 def main():
+    if sys.argv[1:] not in ([], ['--host']):        # a build replaces the packages of the version in package/control
+        sys.exit('usage: build.py [--host]')
     (OUT / 'host').mkdir(parents=True, exist_ok=True)
     data = data_files()
     if '--host' in sys.argv:

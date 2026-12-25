@@ -207,6 +207,12 @@ def compile_all(work, *, mobile=False, diagnostics=()):
                  '-I', OPUS / 'include', '-O2', '-Wno-deprecated-declarations', '-c', source, '-o', obj])
             target_platform(obj)
             objects.append(obj)
+        for source in sorted((SHIMS / 'mobile').glob('*.cpp')):
+            obj = work / (source.stem + '.o')
+            run(['clang++', *catalyst, '-isysroot', sdk, '-mcpu=apple-a9', '-std=c++17', '-O2', '-fvisibility=hidden',
+                 '-fvisibility-inlines-hidden', '-c', source, '-o', obj])
+            target_platform(obj)
+            objects.append(obj)
         for source in sorted((SHIMS / 'mobile').glob('*.s')):
             obj = work / (source.stem + '.o')
             run(['clang', *desktop, '-c', source, '-o', obj])

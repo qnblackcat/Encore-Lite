@@ -3,7 +3,7 @@
 
   theos.py <roothide|rootless>
 
-The compatibility libraries cannot be built from this repository alone, so they are the ones of the author's 0.4.5 package, unpacked
+The compatibility libraries cannot be built from this repository alone, so they are the ones of the author's 0.4.6 package, unpacked
 at PACKAGE. For iOS 16 Encore16.dylib is added (ios16/). For iOS 17 there is a second set of them, made here: usr/lib/encore-lite/ios17.
 """
 import hashlib
@@ -16,11 +16,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-PACKAGE = Path('/Volumes/Data_Macintosh/iOS-developer/encore-lite/0.4.5/root')
+PACKAGE = Path('/Volumes/Data_Macintosh/iOS-developer/encore-lite/0.4.6/root')
 LAYOUT = ROOT / 'layout'
 TWEAKS = 'Library/MobileSubstrate/DynamicLibraries/'
 LC_REEXPORT_DYLIB = 0x8000001f
-APPS16 = '957d85caffa533397e6741128b83a760942aa352994f94efdbd4817d2b520a9f'          # EncoreApps16.dylib of 0.4.5
+APPS16 = 'c312b62461fdd509ee6e95e82b345681689a2cb81253f21bf5928922fe4b464a'          # EncoreApps16.dylib of 0.4.6
 # Its initializers that must not run on iOS 17:
 SKIPPED = (
     '__ZN12_GLOBAL__N_126installGenericMetadataHookEv',     # parameter packs: iOS 17's Swift has them, and laid out its own way
@@ -144,7 +144,7 @@ def long_compositions(d, address):
 def for_ios16(path):
     """What places custom symbols is Encore16.dylib's, which knows the SFSymbols tweak (shims/mobile/SymbolTransforms.m)."""
     if hashlib.sha256(path.read_bytes()).hexdigest() != APPS16:
-        fail('%s is not that of version 0.4.5' % path.name)
+        fail('%s is not that of version 0.4.6' % path.name)
     d = bytearray(path.read_bytes())
     address = {line.split()[-1]: int(line[:16], 16) for line in run('nm', path).splitlines() if line[0] != ' '}
     skip(d, address, ['_EncoreInstallSymbolTransforms'])
@@ -158,7 +158,7 @@ def for_ios16(path):
 def for_ios17(path):
     """Change EncoreApps16.dylib so that it leaves alone what iOS 17 can do itself."""
     if hashlib.sha256(path.read_bytes()).hexdigest() != APPS16:
-        fail('%s is not that of version 0.4.5' % path.name)
+        fail('%s is not that of version 0.4.6' % path.name)
     d = bytearray(path.read_bytes())
     symbols = [(int(line[:16], 16), line.split()[-1]) for line in run('nm', path).splitlines() if line[0] != ' ']
     address = {}
@@ -194,6 +194,14 @@ def for_ios17(path):
         if struct.unpack_from('<I', d, shader + at)[0] != old:
             fail('encore_shader_error is not as expected')
         struct.pack_into('<I', d, shader + at, new)
+    # Shaders in memory: 0.4.6 rewrites those after Metal 3.0 as 3.0 (newLibraryWithData: in shims/mobile/MetalVersions.m), which
+    # would rewrite the 3.1 that iOS 17 runs as it is. The call of the converter becomes `mov x0, #0` (nothing to change).
+    block, convert = address['___encore_guard_libraries_block_invoke'], address['_encore_retarget_shaders']
+    calls = [at for at in range(block, block + 0x100, 4)
+             if struct.unpack_from('<I', d, offset(at))[0] == 0x94000000 | (convert - at) // 4 & 0x3ffffff]
+    if len(calls) != 1:
+        fail('newLibraryWithData is not as expected')
+    struct.pack_into('<I', d, offset(calls[0]), 0xd2800000)
     # Encore17.m changes a pointer in __got that leads to a stand-in: a rebase, the target in the low 36 bits.
     stand_in = address['_$s7ENCOREU4ViewPAAE19highPriorityGesture_9includingQrqd___AA0F4MaskVtAA0F0Rd__lFQOMQ']
     _, got, size, start = next(s for s in sections(d) if s[0] == '__got')
@@ -252,13 +260,13 @@ def libraries():
 
 
 def jobs(root, system, state):
-    """As in build.py. encore-patch also starts when the control app leaves a request (tweak/app)."""
+    """As in build.py. encore-patch also starts when the control app asks for something (tweak/app)."""
     def job(label, program, **more):
         path = LAYOUT / ('Library/LaunchDaemons/%s.plist' % label)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(plistlib.dumps(dict(Label=label, ProgramArguments=program, RunAtLoad=True, UserName='root', **more)))
     job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'], KeepAlive=True)
-    job('dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', state + '/requests'],
+    job('dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', system + '/private/var/tmp/encore-choices'],
         StartInterval=1800, ProcessType='Interactive', EnablePressuredExit=False, StandardOutPath=root + '/var/log/encore-patch.log',
         StandardErrorPath=root + '/var/log/encore-patch.log', EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'})
 

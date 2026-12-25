@@ -162,6 +162,22 @@ bool encore_has_classic_fixups(const Bytes &d) {
     return classic && !chained;
 }
 
+void encore_classic_imports(const Bytes &d, const std::function<void(const std::string &, int, bool)> &body) {
+    std::vector<Segment> segments; uint64_t info = 0, at = 32;
+    for (uint32_t i = 0, n = load<uint32_t>(d, 16); i < n; i++) {
+        const uint32_t cmd = load<uint32_t>(d, at), size = load<uint32_t>(d, at + 4);
+        if (size < 8) fail("bad load command");
+        if (cmd == LC_SEGMENT) segments.push_back({load<uint64_t>(d, at + 24), load<uint64_t>(d, at + 32), load<uint64_t>(d, at + 40), load<uint64_t>(d, at + 48), load<uint32_t>(d, at + 60)});
+        if (cmd == LC_INFO || cmd == LC_INFO_ONLY) info = at;
+        at += size;
+    }
+    if (!info) fail("no LC_DYLD_INFO");
+    Fixups binds;
+    for (int i : {1, 3}) readBinds(Reader(d, load<uint32_t>(d, info + 8 + (uint64_t)i * 8), load<uint32_t>(d, info + 12 + (uint64_t)i * 8)), segments, i == 3 ? Lazy : Normal, false, binds);
+    std::set<std::tuple<std::string, int, bool>> seen;
+    for (auto &[address, f] : binds) if (seen.emplace(f.to.name, f.to.ordinal, f.to.weak).second) body(f.to.name, f.to.ordinal, f.to.weak);
+}
+
 Bytes encore_chain_fixups(const Bytes &original, bool optionalCalls) {
     if (!encore_has_classic_fixups(original)) fail("no LC_DYLD_INFO");
     if (load<uint32_t>(original, 4) != 0x0100000C || (load<uint32_t>(original, 8) & 0xffffff) == 2) fail("not arm64");

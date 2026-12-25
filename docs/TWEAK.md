@@ -32,6 +32,12 @@ encore-patch patch <bundle id>     adapt one app now
 encore-patch restore <bundle id>   put the App Store files back and leave the app alone
 ```
 
+The control app does the same: tap an app in its list to patch it, to update its patch, to put its App Store files back, or to have it left
+alone ("Don't Patch This App", for one that works on iOS 16 although it asks for a newer version). It leaves a file named after the app in
+`/private/var/tmp/encore-choices`, with `adapt`, `leave`, `discard` or `libraries` in it (or `clean`, `clear-logs`), and launchd starts
+`encore-patch auto`. That says what there is in `status.plist`, what it is doing in `working.plist` and how a request ended in `result.plist`,
+all in its state folder. While `.manual` is in the folder of requests, patched apps are only updated when that is asked for.
+
 The log is `/var/log/encore-patch.log`; originals are in `/var/lib/encore-lite` (rootless: `/var/jb/var/log/encore-patch.log` and
 `/var/root/Library/encore-lite`). Removing the package restores every app it
 adapted.
@@ -56,6 +62,12 @@ an activity (16.2), the Dynamic Island (16.1) and widgets inside `if #available`
 
 No phone with iOS 16.0 was at hand. The stand-ins ran on iOS 16.7 in place of the system's own: a Live Activity from start to end, and the
 widgets of Muse, Todoist and Duolingo, which gave the same descriptions as with the system's. The path was checked with the shared cache of 16.0.3.
+
+## Decrypting without a launch
+
+Since 0.4.6 the helper (`direct.c`) maps each program of the app as iOS's loader does, asks the kernel to decrypt the mapping
+(`mremap_encrypted`) and writes down what it reads. The app does not run, so nothing depends on catching it. For GitHub's 67 programs the
+result is the same as from a launch, byte for byte. Launching, described next, is only for what is left after that.
 
 ## Decrypting an app that does not stay suspended
 
@@ -131,6 +143,9 @@ This packs components that the other build scripts left in `build/`; the version
 The rewriter is a C++ port of `scripts/rewrite_app.py` and `scripts/modern/retarget_metallib.py`. A change to one has to be made in
 the other, and these have to pass:
 
+- `tweak/tests/run_all.py --old PACKAGE.deb`: all of these at once.
+- `tweak/tests/classic_fixups.py FOLDER`: programs in the older `LC_DYLD_INFO` format have the same pointers after the conversion, as Apple's
+  `dyld_info` reads them.
 - `tweak/tests/relocate.py`: the paths of the libraries that are not in `/System` on rootful jailbreaks.
 - `tweak/tests/waiting.py`: which apps `EncoreLaunch` holds back.
 - `tweak/tests/parity_metallib.py`: every shader library, byte for byte.

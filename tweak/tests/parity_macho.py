@@ -37,8 +37,11 @@ def findings(work):
     return missing, overlay, unavailable, ''.join(lines)
 
 
-def reference(app, missing, overlay, unavailable, out):
-    """What rewrite_app.py's main() does up to signing. Returns {relative path: reason} of images it leaves alone."""
+def reference(app, missing, overlay, unavailable, out, native):
+    """What rewrite_app.py's main() does up to signing. Returns {relative path: reason} of images it leaves alone.
+
+    Only the native tool converts the older LC_DYLD_INFO format (classic_fixups.py tests that): the ones it did are converted by it
+    here too."""
     missing = {k: set(v) for k, v in missing.items()}
     overlay = {k: set(v) for k, v in overlay.items()}
     for tbd in sorted(Path(ra.IOS16_TBDS).iterdir()):
@@ -63,6 +66,13 @@ def reference(app, missing, overlay, unavailable, out):
                              frozenset(unavailable), {}, False, widget=any(rel.startswith(w + '/') for w in widgets))
         except ValueError as e:
             skipped[rel] = str(e)
+            if 'LC_DYLD_CHAINED_FIXUPS' in str(e) and (native / rel).is_file():
+                converted = dst.with_name(dst.name + '.chained')
+                subprocess.run([TOOL, 'chain', src, converted], check=True)
+                ra.rewrite_macho(converted, dst, catalog, missing, exports, forced, COMPAT, [], False, overlay, overlays, reexported,
+                                 frozenset(unavailable), {}, False, widget=any(rel.startswith(w + '/') for w in widgets))
+                converted.unlink()
+                del skipped[rel]
     return skipped
 
 
@@ -78,7 +88,7 @@ def compare(args):
                            capture_output=True, text=True)
         if r.returncode:
             return bundle, 0, 0, ['native tool failed: ' + r.stderr[-300:]]
-        skipped = reference(app, missing, overlay, unavailable, d / 'python')
+        skipped = reference(app, missing, overlay, unavailable, d / 'python', d / 'native')
         bad, same = [], 0
         native = {str(p.relative_to(d / 'native')) for p in (d / 'native').rglob('*') if p.is_file() and p.suffix != '.metallib'}
         python = {str(p.relative_to(d / 'python')) for p in (d / 'python').rglob('*') if p.is_file()}

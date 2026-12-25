@@ -28,6 +28,9 @@ int fs_copy_tree(const char *src, const char *dst);
 // True if path looks like a Mach-O (thin or fat magic in first 4 bytes).
 int fs_is_macho(const char *path);
 
+// True for a thin arm64 Mach-O that is still encrypted.
+int fs_is_encrypted(const char *path);
+
 // chmod 0755 if file exists; logged on failure.
 void fs_ensure_executable(const char *path);
 

@@ -10,7 +10,7 @@
 //   Export Logs               one zip of Encore's logs and the crash reports that concern it
 //
 // It runs as mobile and changes no app itself. encore-patch says what there is in files (report in patcher/main.mm) and does what this
-// app asks for: a file in requests/, named after the app, that says "patch", "restore", "discard" or "libraries"; or "clean" or "clear-logs" (serveRequests there).
+// app asks for: a file in kChoices, named after the app, that says "adapt", "leave", "discard" or "libraries"; or "clean" or "clear-logs" (serveRequests there).
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 #include <errno.h>
@@ -28,6 +28,7 @@
 static NSString *const kOffFile = @"/private/var/tmp/encore-installer.off";
 static NSString *const kDecryptDayOn = @"/private/var/tmp/encore-decryptday.on";
 static NSString *const kCrashes = @"/private/var/mobile/Library/Logs/CrashReporter";
+static NSString *const kChoices = @"/private/var/tmp/encore-choices";       // read by serveRequests in patcher/main.mm
 
 // ---- places -----------------------------------------------------------------
 
@@ -75,7 +76,8 @@ static NSDictionary *workingNow(void) {
 }
 // nil, or why it could not be asked.
 static NSString *ask(NSString *identifier, NSString *action) {
-    NSString *folder = stateFile(@"requests"), *path = [folder stringByAppendingPathComponent:identifier];
+    NSString *folder = kChoices, *path = [folder stringByAppendingPathComponent:identifier];
+    mkdir(folder.fileSystemRepresentation, 0777);                       // encore-patch makes it; in case it has not run yet
     NSString *temporary = [folder stringByAppendingPathComponent:[@"." stringByAppendingString:identifier]]; NSError *error;
     if (![action writeToFile:temporary atomically:NO encoding:NSUTF8StringEncoding error:&error]) return error.localizedDescription;
     return rename(temporary.fileSystemRepresentation, path.fileSystemRepresentation) ? @(strerror(errno)) : nil;
@@ -83,7 +85,7 @@ static NSString *ask(NSString *identifier, NSString *action) {
 
 // While this file exists encore-patch leaves patched apps as they are until asked (kManual there). It watches the folder, so a change
 // starts it.
-static NSString *manualFile(void) { return stateFile(@"requests/.manual"); }
+static NSString *manualFile(void) { return [kChoices stringByAppendingPathComponent:@".manual"]; }
 static BOOL updatesByItself(void) { return access(manualFile().fileSystemRepresentation, F_OK) != 0; }
 
 // Takes the requests that have ended out of `asked`, and says why the last of them failed. nil if none ended, "" without a failure.
@@ -833,13 +835,16 @@ static NSString *const kClear = @"logs";    // a request without an app
     if (app[@"reason"] && [app[@"tries"] intValue] < 3 && (_updates.on || [state isEqual:@"failed"])) [message appendString:@"\nIt will be tried again by itself."];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:app[@"name"] message:message preferredStyle:UIAlertControllerStyleActionSheet];
     if ([@[@"waiting", @"restored", @"failed"] containsObject:state])
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Patch" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"patch"]; }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Patch" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"adapt"]; }]];
     if ([state isEqual:@"patched"])
         [sheet addAction:[UIAlertAction actionWithTitle:@"Reinstall Libraries" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"libraries"]; }]];
     if ([state isEqual:@"outdated"])
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Update Patch" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"patch"]; }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Update Patch" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"adapt"]; }]];
     if ([app[@"restorable"] boolValue])
         [sheet addAction:[UIAlertAction actionWithTitle:@"Restore App Store Version" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmRestoring:app]; }]];
+    // For an app that runs without Encore Lite: nothing to put back, only not to patch it.
+    if ([@[@"waiting", @"failed"] containsObject:state])
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Don’t Patch This App" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"leave"]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = cell; sheet.popoverPresentationController.sourceRect = cell.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
@@ -848,7 +853,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Restore %@?", app[@"name"]]
         message:@"The app closes and will not open on this iOS until you patch it again. Its data stays." preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Restore" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:app[@"id"] to:@"restore"]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Restore" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:app[@"id"] to:@"leave"]; }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)ask:(NSString *)identifier to:(NSString *)action {

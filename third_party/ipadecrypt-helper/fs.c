@@ -8,6 +8,7 @@
 #include <mach-o/fat.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -157,4 +158,26 @@ int fs_path_equiv(const char *a, const char *b) {
     if (strncmp(a, pre, plen) == 0 && strcmp(a + plen, b) == 0) return 1;
     if (strncmp(b, pre, plen) == 0 && strcmp(b + plen, a) == 0) return 1;
     return 0;
+}
+
+int fs_is_encrypted(const char *path) {
+    struct mach_header_64 h;
+    int fd = open(path, O_RDONLY), found = 0;
+    if (fd < 0) return 0;
+    if (pread(fd, &h, sizeof(h), 0) == (ssize_t)sizeof(h) && h.magic == MH_MAGIC_64 && h.sizeofcmds < (16u << 20)) {
+        char *commands = malloc(h.sizeofcmds ? h.sizeofcmds : 1);
+        if (commands && pread(fd, commands, h.sizeofcmds, sizeof(h)) == (ssize_t)h.sizeofcmds) {
+            uint32_t at = 0;
+            for (uint32_t i = 0; i < h.ncmds && at + sizeof(struct load_command) <= h.sizeofcmds; i++) {
+                const struct load_command *lc = (const void *)(commands + at);
+                if (lc->cmdsize < sizeof(*lc) || at + lc->cmdsize > h.sizeofcmds) break;
+                if (lc->cmd == LC_ENCRYPTION_INFO_64 && lc->cmdsize >= sizeof(struct encryption_info_command_64))
+                    found = ((const struct encryption_info_command_64 *)lc)->cryptid != 0;
+                at += lc->cmdsize;
+            }
+        }
+        free(commands);
+    }
+    close(fd);
+    return found;
 }

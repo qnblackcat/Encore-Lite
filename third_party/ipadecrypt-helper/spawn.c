@@ -19,6 +19,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -93,9 +94,10 @@ static int list_pids(pid_t *pids, int capacity) {
 static pid_t catch_launch(launch_t *l, const char *exec_path, const pid_t *before, int count) {
     enum { CAPACITY = 8192 };
     pid_t *now = malloc(CAPACITY * sizeof(pid_t)), found = 0;
-    // `done` counts too: SpringBoard has started the process by then. The whole wait is bounded in case it never answers.
-    for (int round = 0, after = 0; now && !found && round < 60000 && after < 1000; round++) {
-        if (l->done) { if (l->rc != 0) break; after++; }
+    // SpringBoard may answer before the process exists, on a busy phone long before. The whole wait is bounded in case it never does.
+    time_t answered = 0;
+    for (int round = 0; now && !found && round < 60000 && (!answered || time(NULL) - answered < 5); round++) {
+        if (l->done) { if (l->rc != 0) break; if (!answered) answered = time(NULL); }
         int n = list_pids(now, CAPACITY);
         for (int i = n - 1; i >= 0 && !found; i--) {
             int old = 0;

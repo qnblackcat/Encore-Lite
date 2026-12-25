@@ -319,6 +319,11 @@ void decrypt_appexes(const char *bundle_src, const char *bundle_dst) {
             char s[4096], t[4096];
             snprintf(s, sizeof(s), "%s/%s", dir_src, e->d_name);
             snprintf(t, sizeof(t), "%s/%s", dir_dst, e->d_name);
+            char name[512], program[4096];
+            if (spawn_find_main_name(t, name, sizeof(name)) == 0) {
+                snprintf(program, sizeof(program), "%s/%s", t, name);
+                if (!fs_is_encrypted(program)) continue;
+            }
             decrypt_bundle(s, t, NULL);
         }
         closedir(d);

@@ -302,7 +302,7 @@ def stub_only_import_ordinals(data):
     import numpy as np
     ncmds, = struct.unpack_from('<I', data, 16)
     off = 32
-    got = stubs = text = None
+    got = lazy = stubs = text = None
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from('<II', data, off)
         if cmd == 0x19:  # LC_SEGMENT_64
@@ -314,6 +314,8 @@ def stub_only_import_ordinals(data):
                 addr, size, offset = struct.unpack_from('<QQI', data, so + 32)
                 if sectname == '__got':
                     got = (addr, size, offset)
+                elif sectname == '__la_symbol_ptr':     # where older linkers put the pointers of functions
+                    lazy = (addr, size, offset)
                 elif sectname == '__stubs':
                     stubs = (addr, size, offset)
                 elif sectname == '__text' and segname == '__TEXT':
@@ -321,9 +323,12 @@ def stub_only_import_ordinals(data):
         off += cmdsize
     if not (got and stubs and text):
         return set(), set()
-    got_addr, got_size, got_off = got
-    slots = got_size // 8
-    raw = np.frombuffer(data, dtype='<u8', count=slots, offset=got_off)
+    tables = sorted(t for t in (got, lazy) if t)            # as one with a gap
+    got_addr = tables[0][0]
+    slots = (tables[-1][0] + tables[-1][1] - got_addr) // 8
+    raw = np.zeros(slots, dtype='<u8')
+    for addr, size, offset in tables:
+        raw[(addr - got_addr) // 8:][:size // 8] = np.frombuffer(data, dtype='<u8', count=size // 8, offset=offset)
 
     def slot_of(adrp, ldr, pc):
         imm = (((adrp >> 5) & 0x7ffff) << 2 | ((adrp >> 29) & 3)).astype(np.int64) << 12

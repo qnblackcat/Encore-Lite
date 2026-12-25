@@ -1,9 +1,11 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -67,14 +69,14 @@ ImportTable encore_parse_imports(const Bytes &data);         // throws std::runt
 // Whether the image has the older lists of rebases and binds, and the same image with chained fixups (chained.cpp). The second throws
 // std::runtime_error when that is not possible. `optionalCalls`: what is only looked up when it is called may be missing.
 bool encore_has_classic_fixups(const Bytes &data);
+void encore_classic_imports(const Bytes &data, const std::function<void(const std::string &name, int ordinal, bool weak)> &body);
 Bytes encore_chain_fixups(const Bytes &original, bool optionalCalls = false);
 // Throws std::runtime_error when the image cannot be rewritten; it is then used as it is.
 // These three take the image over: give it with std::move, a large app has programs of 200 MB.
 Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &settings, const Findings &found, ExportSource &exports,
                            bool widget, RewriteReport &report);
 // Whether the image has a strong import iOS 16 lacks, so it genuinely has to be rewritten. Reads only the import tables, which
-// are never in the encrypted range, so it answers for an image that is still encrypted. Binaries the rewriter cannot touch
-// (no chained fixups) answer false: it would copy them unchanged anyway.
+// are never in the encrypted range, so it answers for an image that is still encrypted. One without imports answers false.
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports);
 // Point the image's loads of the libraries in `paths` (install name -> path to load instead) there. The order of the libraries, and
 // so every import, stays the same. Adds what it moved to `moved`. Throws std::runtime_error when the header has no room.
