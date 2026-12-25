@@ -108,6 +108,17 @@ static void dump_mapped(void *context) {
     free(paths); free(imgs);
 }
 
+extern int csops(pid_t, unsigned int, void *, size_t);
+
+// Whether the target may run pages that were written to. Where code signing is enforced (iOS 17, RootHide, A17) it may not: every
+// instruction on a patched page of dyld faults, and the target gets no further. It is left as it is then. dyld maps all frameworks
+// before it looks for the names they lack, so they can be read all the same.
+static int runs_patched_code(pid_t pid) {
+    uint32_t flags = 0;
+    if (csops(pid, 0, &flags, sizeof(flags)) != 0) return 1;
+    return !(flags & (CS_HARD | CS_KILL)) || (flags & CS_DEBUGGED);
+}
+
 int decrypt_bundle(const char *bundle_src, const char *bundle_dst,
                    const char *bundle_id) {
     char main_name[512];
@@ -207,7 +218,9 @@ int decrypt_bundle(const char *bundle_src, const char *bundle_dst,
     //    long dlopen chain (needed for PythonCoding-class apps with
     //    hundreds of dynamically-loaded cross-OS extensions).
     mach_port_t exc = exc_make_port(task);
-    {
+    if (!runs_patched_code(pid)) {
+        emit(LOG_INFO, "patch.skipped", NULL, "code signing is enforced: dyld is not patched");
+    } else {
         uint32_t pre_count = 0;
         char *pre_paths = NULL;
         struct dyld_image_info *pre_imgs = target_list_images(task, &pre_count, &pre_paths);
@@ -280,6 +293,13 @@ int decrypt_bundle(const char *bundle_src, const char *bundle_dst,
     attrs_int(&a, "extras", extra);
     emit(LOG_INFO, "bundle.done", &a,
          "bundle done: %d framework(s) decrypted", extra);
+
+    // An app whose libraries are missing can be gone before we get to attach (setlog on iOS 17: 15 ms). Its program can still be
+    // read the way an extension's is, stopped before its first instruction.
+    if (!main_dumped && bundle_id && bundle_id[0]) {
+        emit(LOG_INFO, "bundle.main_again", NULL, "the program was not read: starting it stopped");
+        return decrypt_bundle(bundle_src, bundle_dst, NULL);
+    }
     return 0;
 }
 

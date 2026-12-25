@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <mach/arm/thread_status.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stddef.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -131,6 +132,23 @@ static void emit_csflags(pid_t pid) {
     emit(LOG_DEBUG, "target.csflags", &a, NULL);
 }
 
+// On iOS 17 a debugger attach leaves CS_DEBUGGED unset. RootHide's jailbreak service sets it on request, through its tool jbctl,
+// which is in the folder of the jailbreak this helper was installed to.
+static void ask_jailbreak_to_mark(pid_t pid) {
+    char own[4096], path[4096], number[16];
+    if (proc_pidpath(getpid(), own, sizeof(own)) <= 0) return;
+    char *root = strstr(own, "/.jbroot-"), *end = root ? strchr(root + 1, '/') : NULL;
+    if (!end) return;
+    *end = '\0';                // its /var is elsewhere, under the same name
+    snprintf(path, sizeof(path), "/var/containers/Bundle/Application%s/basebin/jbctl", root);
+    snprintf(number, sizeof(number), "%d", pid);
+    char *argv[] = { path, "proc_set_debugged", number, NULL };
+    pid_t child; int status = 0, e = posix_spawn(&child, path, NULL, NULL, argv, environ);
+    if (e) { dbg("cannot run %s: %s", path, strerror(e)); return; }
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    dbg("jbctl proc_set_debugged %d: status 0x%x", pid, status);
+}
+
 // Flip CS_DEBUGGED on an SBS-launched target via a debugger attach, so the
 // cross-task writes dyld_patch makes to the target's (signed) dyld __TEXT
 // pages don't trip code-signing enforcement when dyld later executes them.
@@ -191,6 +209,9 @@ static void cs_mark_debugged(task_t task, pid_t pid) {
     // otherwise let it run; CS_DEBUGGED survives the detach.
     task_suspend(task);
     ptrace(PT_DETACH, pid, 0, 0);
+
+    uint32_t now = 0;
+    if (csops(pid, 0 /*CS_OPS_STATUS*/, &now, sizeof(now)) == 0 && !(now & CS_DEBUGGED)) ask_jailbreak_to_mark(pid);
 
     // Confirm the flag actually flipped (CS_DEBUGGED = 0x10000000). This is
     // the per-jailbreak ground truth: "set" => dyld patching is safe here;

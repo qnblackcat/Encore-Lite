@@ -9,6 +9,9 @@
     <!-- cross-task thread_set_state -->
     <key>com.apple.private.cs.debugger</key>
     <true/>
+    <!-- the same from iOS 17 on, where the kernel kills a caller without it (EXC_GUARD, THREAD_SET_STATE) -->
+    <key>com.apple.private.thread-set-state</key>
+    <true/>
 
     <!-- platform/sandbox/container slack. platform-application is required:
          without it AMFI silently terminates the helper before it can spawn
