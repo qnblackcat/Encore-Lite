@@ -229,7 +229,7 @@ static int postNotification(NSString *identifier, NSString *title, NSString *bod
 #else
     alarm(10);
     dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_NOW);
-    UNUserNotificationCenter *center = [[NSClassFromString(@"UNUserNotificationCenter") alloc] initWithBundleIdentifier:@"com.qn.encorelite"];
+    UNUserNotificationCenter *center = [[NSClassFromString(@"UNUserNotificationCenter") alloc] initWithBundleIdentifier:@"dev.px86.encorelite"];
     UNMutableNotificationContent *content = [NSClassFromString(@"UNMutableNotificationContent") new];
     // They came as file names do, with the accents apart.
     content.title = title.precomposedStringWithCanonicalMapping; content.body = body.precomposedStringWithCanonicalMapping;
@@ -690,7 +690,7 @@ static void makeFolder(NSString *path) {
     if (![NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil]) fail(@"cannot create %@", path);
 }
 
-// For the control app (tweak/manager), which is not root: it reads these files in kState.
+// For the control app (tweak/app), which is not root: it reads these files in kState.
 //   status.plist    the apps that need a newer iOS, and what became of each (report)
 //   working.plist   what is being done at the moment
 //   result.plist    how its last requests ended, by app

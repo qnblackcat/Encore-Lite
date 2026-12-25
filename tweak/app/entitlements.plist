@@ -18,7 +18,7 @@
   <true/>
   <!-- The daemon's root-owned logs and state, the kill switch in /var/tmp, adapted app Info.plists, and crash reports.
        The sandbox compares real paths: /var is /private/var, and /var/jb leads to /private/preboot. RootHide keeps its /var in
-       a folder with a random name among the app groups. -->
+       a folder with a random name among the app groups, and the app leaves its requests to encore-patch there. -->
   <key>com.apple.security.exception.files.absolute-path.read-write</key>
   <array>
     <string>/private/var/tmp/</string>
@@ -30,6 +30,7 @@
     <string>/private/var/root/Library/encore-lite/</string>
     <string>/var/jb/var/log/</string>
     <string>/var/jb/var/lib/</string>
+    <string>/private/var/mobile/Containers/Shared/AppGroup/</string>
   </array>
   <key>com.apple.security.exception.files.absolute-path.read-only</key>
   <array>
@@ -37,7 +38,6 @@
     <string>/private/preboot/</string>
     <string>/var/containers/Bundle/Application/</string>
     <string>/private/var/containers/Bundle/Application/</string>
-    <string>/private/var/mobile/Containers/Shared/AppGroup/</string>
     <string>/private/var/mobile/Library/Logs/CrashReporter/</string>
   </array>
   <!-- WebKit's out-of-process helpers and IOSurface, as used by other jailbreak apps signed as platform applications. -->

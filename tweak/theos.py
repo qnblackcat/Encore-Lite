@@ -252,7 +252,7 @@ def libraries():
 
 
 def jobs(root, system, state):
-    """As in build.py. encore-patch also starts when the control app leaves a request (tweak/manager)."""
+    """As in build.py. encore-patch also starts when the control app leaves a request (tweak/app)."""
     def job(label, program, **more):
         path = LAYOUT / ('Library/LaunchDaemons/%s.plist' % label)
         path.parent.mkdir(parents=True, exist_ok=True)

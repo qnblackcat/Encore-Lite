@@ -8,6 +8,6 @@
     <key>com.apple.private.security.storage.AppBundles</key><true/>
     <key>com.apple.private.security.storage.AppDataContainers</key><true/>
     <key>com.apple.private.skip-library-validation</key><true/>
-    <key>com.apple.private.usernotifications.bundle-identifiers</key><array><string>com.qn.encorelite</string></array>
+    <key>com.apple.private.usernotifications.bundle-identifiers</key><array><string>dev.px86.encorelite</string></array>
 </dict>
 </plist>

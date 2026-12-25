@@ -25,7 +25,12 @@ decrypt_INSTALL_PATH = /usr/libexec/encore-lite
 include $(THEOS_MAKE_PATH)/tool.mk
 
 # In iOS's own programs, which are arm64e on A12 and newer.
-TWEAK_NAME = EncoreInstaller EncoreLaunch
+TWEAK_NAME = EncoreInstaller EncoreLaunch EncoreStore
+
+EncoreStore_FILES = tweak/store/EncoreStore.m
+EncoreStore_ARCHS = arm64 arm64e
+EncoreStore_CFLAGS = -fobjc-arc
+EncoreStore_FRAMEWORKS = UIKit QuartzCore
 
 EncoreInstaller_FILES = tweak/installer/EncoreInstaller.m
 EncoreInstaller_ARCHS = arm64 arm64e
@@ -37,15 +42,15 @@ EncoreLaunch_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-# The app on the home screen. Its pictures are those of the original one (tweak/app).
+# The app on the home screen.
 APPLICATION_NAME = EncoreLite
 
-EncoreLite_FILES = tweak/manager/EncoreLite.m
+EncoreLite_FILES = $(addprefix tweak/app/,EncoreLite.m DecryptDay.m Install.m)
 EncoreLite_CFLAGS = -fobjc-arc
-EncoreLite_FRAMEWORKS = UIKit Foundation CoreGraphics UserNotifications
+EncoreLite_FRAMEWORKS = UIKit Foundation CoreGraphics UserNotifications WebKit
 EncoreLite_LIBRARIES = z
-EncoreLite_RESOURCE_FILES = tweak/manager/Info.plist $(wildcard tweak/app/icons/*@*.png)
-EncoreLite_CODESIGN_FLAGS = -Stweak/manager/entitlements.plist
+EncoreLite_RESOURCE_FILES = tweak/app/Info.plist $(wildcard tweak/app/icons/*@*.png)
+EncoreLite_CODESIGN_FLAGS = -Stweak/app/entitlements.plist
 
 include $(THEOS_MAKE_PATH)/application.mk
 
