@@ -571,12 +571,37 @@ enum Condition { Store, Patched, Foreign, Unreadable };
 static NSString *recordFolder(NSString *identifier) { return [[kState stringByAppendingPathComponent:@"apps"] stringByAppendingPathComponent:identifier]; }
 static NSDictionary *recordOf(NSString *identifier) { return [NSDictionary dictionaryWithContentsOfFile:[recordFolder(identifier) stringByAppendingPathComponent:@"record.plist"]]; }
 
-// Does it require iOS 17 or later, and a later one than this?
-static bool needsNewer(const App &a) {
-    if (a.major < 17) return false;
+static Condition conditionOf(const App &a);
+
+// The iOS its program was built for, nil if that cannot be read. The App Store thins apps for the iOS that the phone reports and puts
+// that into Info.plist: Tikop runs on iOS 15, but what an "iOS 18.7" gets says 18.0 there.
+static NSString *builtFor(NSString *program) {
+    int fd = open(program.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return nil;
+    uint32_t header[8] = {0}; Bytes d;
+    bool ok = pread(fd, header, 32, 0) == 32 && header[0] == 0xFEEDFACF && header[5] < (16 << 20);
+    if (ok) { d.resize(header[5]); ok = pread(fd, d.data(), d.size(), 32) == (ssize_t)d.size(); }
+    close(fd);
+    if (!ok) return nil;
+    for (size_t at = 0, i = 0; i < header[4] && at + 16 <= d.size(); i++) {
+        uint32_t c[4]; memcpy(c, d.data() + at, 16);
+        if (c[1] < 8 || c[1] > d.size() - at) return nil;
+        const uint32_t v = c[0] == 0x32 ? c[3] : c[0] == 0x25 ? c[2] : 0;       // LC_BUILD_VERSION, LC_VERSION_MIN_IPHONEOS
+        if (v) return [NSString stringWithFormat:@"%u.%u%@", v >> 16, v >> 8 & 255, v & 255 ? [NSString stringWithFormat:@".%u", v & 255] : @""];
+        at += c[1];
+    }
+    return nil;
+}
+static bool newerThanThis(NSString *version) {
     const NSOperatingSystemVersion v = systemVersion();
     NSString *own = [NSString stringWithFormat:@"%ld.%ld.%ld", (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion];
-    return [a.minimum compare:own options:NSNumericSearch] == NSOrderedDescending;
+    return [version compare:own options:NSNumericSearch] == NSOrderedDescending;
+}
+// Does it require iOS 17 or later, and a later one than this? One that was patched although it does not is still looked after.
+static bool needsNewer(const App &a) {
+    if (a.major < 17 || !newerThanThis(a.minimum)) return false;
+    NSString *built = builtFor([a.path stringByAppendingPathComponent:a.executable]);
+    return !built || newerThanThis(built) || conditionOf(a) == Patched;
 }
 
 static std::vector<App> installedApps() {
