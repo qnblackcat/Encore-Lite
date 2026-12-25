@@ -1,7 +1,8 @@
-// EncoreInstaller: let iOS 16 download and install apps that require iOS 17 or 18.
+// EncoreInstaller: let iOS 16 and 17 download and install apps that require iOS 17 or 18.
 //
 // Loaded into installd and its helpers, where the installer compares an app's minimum version with the system's, and
-// into appstored, where the App Store tells Apple which version to send. Apps from Apple are left alone.
+// into appstored, where the App Store tells Apple which version to send. Apps from Apple are left alone. Also loaded into
+// the App Store itself, whose pages compare an app's minimum version with the system's.
 // Create /private/var/tmp/encore-installer.off to get the system's own behaviour back.
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
@@ -10,7 +11,7 @@
 #include <os/log.h>
 #include <unistd.h>
 
-// The newest version whose apps iOS 16 can decrypt: apps that require iOS 26 come only with newer FairPlay data.
+// The newest version whose apps iOS 16 and 17 can decrypt: apps that require iOS 26 come only with newer FairPlay data.
 static NSString *const kVersion = @"18.7", *const kBuild = @"22H20";
 
 static BOOL enabled(void) { return access("/private/var/tmp/encore-installer.off", F_OK) != 0; }
@@ -94,7 +95,22 @@ static NSURLRequest *withNewerVersion(NSURLRequest *request) {
     return copy;
 }
 
+// Looking for updates names the system version only in the User-Agent, which may also come from the App Store with the request.
+// After appstoretroller (github.com/verygenericname/appstoretroller).
+static void hookUserAgent(void) {
+    SEL s = @selector(setValue:forHTTPHeaderField:);
+    __block IMP old = NULL;
+    old = hook(NSMutableURLRequest.class, sel_getName(s), ^(id self, NSString *value, NSString *field) {
+        if (value && [field isKindOfClass:NSString.class] && [field caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame && enabled()) {
+            for (NSArray *pair in @[@[@"\\biOS/[0-9.]+", [@"iOS/" stringByAppendingString:kVersion]], @[@"\\bbuild/[0-9A-Za-z]+", [@"build/" stringByAppendingString:kBuild]]])
+                value = [value stringByReplacingOccurrencesOfString:pair[0] withString:pair[1] options:NSRegularExpressionSearch range:NSMakeRange(0, value.length)];
+        }
+        ((void (*)(id, SEL, id, id))old)(self, s, value, field);
+    });
+}
+
 static void hookStore(void) {
+    hookUserAgent();
     dlopen("/System/Library/PrivateFrameworks/AppleMediaServices.framework/AppleMediaServices", RTLD_LAZY);
     Class device = object_getClass(objc_getClass("AMSDevice")), session = objc_getClass("AMSURLSession");
     for (NSArray *pair in @[@[@"productVersion", kVersion], @[@"buildVersion", kBuild]]) {
@@ -118,10 +134,37 @@ static void hookStore(void) {
     }
 }
 
+// ------------------------------------------------------------------------------------------------- store pages
+
+static NSInteger number(id value) {     // a JSValue
+    SEL s = sel_registerName("toInt32");
+    if ([value respondsToSelector:s]) return ((int32_t (*)(id, SEL))objc_msgSend)(value, s);
+    return [value respondsToSelector:@selector(integerValue)] ? [value integerValue] : NSIntegerMax;
+}
+
+// The scripts behind the store's pages ask the host whether the system is new enough for an app. They put a banner on its page,
+// or leave it out of lists. Only they get the newer answer: the App Store's own code goes on seeing the real version.
+// TODO: test whether this is needed at all. The banner alone does not disable the button, and appstoretroller does without it.
+// Leave out the call to hookPages(), then see if an app that requires iOS 18 still offers its update and downloads it.
+static void hookPages(void) {
+    dlopen("/System/Library/PrivateFrameworks/JetEngine.framework/JetEngine", RTLD_LAZY);
+    NSArray<NSString *> *newest = [kVersion componentsSeparatedByString:@"."];
+    const NSInteger newestMajor = newest[0].integerValue, newestMinor = newest[1].integerValue;
+    SEL s = sel_registerName("isOSAtLeast:::");
+    __block IMP old = NULL;
+    old = hook(objc_getClass("JetEngine.JSHostObject"), sel_getName(s), ^BOOL(id self, id major, id minor, id patch) {
+        if (((BOOL (*)(id, SEL, id, id, id))old)(self, s, major, minor, patch)) return YES;
+        const NSInteger wanted = number(major);
+        return enabled() && (wanted < newestMajor || (wanted == newestMajor && number(minor) <= newestMinor));
+    });
+}
+
 __attribute__((constructor)) static void start(void) {
     @autoreleasepool {
-        if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 16) return;
-        hookInstaller();
+        const NSInteger version = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+        if (version != 16 && version != 17) return;
+        if (!strcmp(getprogname(), "AppStore")) hookPages();
+        else hookInstaller();
         if (!strcmp(getprogname(), "appstored")) hookStore();
         os_log(OS_LOG_DEFAULT, "EncoreInstaller: loaded in %{public}s", getprogname());
     }
