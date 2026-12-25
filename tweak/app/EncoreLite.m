@@ -620,7 +620,9 @@ static UIImage *iconOf(NSString *identifier) {
 enum { SectionSwitch, SectionDecryptDay, SectionUpdates, SectionApps, SectionFiles, SectionLogs, SectionCount };
 
 static NSString *const kClear = @"logs";    // a request without an app
+// Both tabs: the home one, and with `troubleshooting` the one with the stored files and the logs.
 @interface EncoreController : UITableViewController
+@property (nonatomic) BOOL troubleshooting;
 - (void)startDecryptDownload:(NSString *)appStoreID name:(NSString *)name;
 @end
 @implementation EncoreController {
@@ -639,7 +641,7 @@ static NSString *const kClear = @"logs";    // a request without an app
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Encore Lite";
+    self.title = _troubleshooting ? @"Troubleshooting" : @"Encore Lite";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     _switch = [UISwitch new];
     [_switch addTarget:self action:@selector(switched) forControlEvents:UIControlEventValueChanged];
@@ -658,7 +660,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     mark.frame = CGRectMake(0, 12, 320, 72); version.frame = CGRectMake(0, 92, 320, 20);
     mark.autoresizingMask = version.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [header addSubview:mark]; [header addSubview:version];
-    self.tableView.tableHeaderView = header;
+    if (!_troubleshooting) self.tableView.tableHeaderView = header;
 
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(resume) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -685,7 +687,8 @@ static NSString *const kClear = @"logs";    // a request without an app
 - (void)tell:(NSString *)title because:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-    [(self.presentedViewController ?: self) presentViewController:alert animated:YES completion:nil];
+    UIViewController *top = self.tabBarController ?: self;          // the other tab may be in front
+    [(top.presentedViewController ?: top) presentViewController:alert animated:YES completion:nil];
 }
 - (void)switched {
     NSString *error = setSwitch(kOffFile, _switch.on);
@@ -735,10 +738,13 @@ static NSString *const kClear = @"logs";    // a request without an app
     return @{@"waiting": @"Waiting to be patched", @"restored": @"App Store version, left alone", @"elsewhere": @"Patched by something else",
              @"unsupported": [NSString stringWithFormat:@"Needs iOS %@, cannot run", text(app[@"minimum"])]}[state] ?: @"Cannot be read";
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return SectionCount; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section == SectionDecryptDay ? hasDecryptDay() : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 3 : 1; }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return section == SectionApps ? @"Apps for a newer iOS" : section == SectionFiles ? @"Files" : section == SectionLogs ? @"Troubleshooting" : nil; }
-- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+// The home tab has the sections before SectionFiles, the other one the rest.
+- (NSInteger)kind:(NSInteger)section { return _troubleshooting ? SectionFiles + section : section; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _troubleshooting ? SectionCount - SectionFiles : SectionFiles; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionDecryptDay ? hasDecryptDay() : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 3 : 1; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionApps ? @"Apps for a newer iOS" : section == SectionFiles ? @"Files" : section == SectionLogs ? @"Logs" : nil; }
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)index {
+    const NSInteger section = [self kind:index];
     if (section == SectionLogs) return @"The exported zip has Encore's logs and the crash reports of the last week that concern it.";
     if (section == SectionFiles) return nil;
     if (section == SectionApps) return _apps.count ? @"Tap an app to patch it or to put its App Store files back." : nil;
@@ -753,31 +759,32 @@ static NSString *const kClear = @"logs";    // a request without an app
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)at {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    const NSInteger kind = [self kind:at.section];
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
-    if (at.section == SectionSwitch) {
+    if (kind == SectionSwitch) {
         content.text = @"App Store compatibility";
         cell.accessoryView = _switch;
-    } else if (at.section == SectionDecryptDay) {
+    } else if (kind == SectionDecryptDay) {
         content.text = @"decrypt.day downloads";
         cell.accessoryView = _decryptDay;
-    } else if (at.section == SectionUpdates) {
+    } else if (kind == SectionUpdates) {
         content.text = @"Update patches automatically";
         cell.accessoryView = _updates;
-    } else if (at.section == SectionFiles) {
+    } else if (kind == SectionFiles) {
         unsigned long long all = 0; for (NSDictionary *app in _apps) all += [app[@"kept"] unsignedLongLongValue];
         content = [UIListContentConfiguration valueCellConfiguration];
         content.text = @"Stored Files"; content.secondaryText = all ? sizeText(all) : nil;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else if (at.section == SectionLogs && at.row == 0) {
+    } else if (kind == SectionLogs && at.row == 0) {
         content.text = @"Live Log";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else if (at.section == SectionLogs && at.row == 2) {
+    } else if (kind == SectionLogs && at.row == 2) {
         content.text = _asked[kClear] ? @"Clearing…" : @"Clear Logs…";
         content.textProperties.color = _asked[kClear] ? UIColor.secondaryLabelColor : UIColor.systemRedColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else if (at.section == SectionLogs) {
+    } else if (kind == SectionLogs) {
         content.text = _exporting ? @"Collecting…" : @"Export Logs…";
         content.textProperties.color = _exporting ? UIColor.secondaryLabelColor : self.view.tintColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -805,11 +812,12 @@ static NSString *const kClear = @"logs";    // a request without an app
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)at {
     [table deselectRowAtIndexPath:at animated:YES];
     UITableViewCell *cell = [table cellForRowAtIndexPath:at];
-    if (at.section == SectionLogs && at.row == 0) [self.navigationController pushViewController:[LogController new] animated:YES];
-    if (at.section == SectionFiles) [self.navigationController pushViewController:[StoredController new] animated:YES];
-    if (at.section == SectionLogs && at.row == 1 && !_exporting) [self exportFrom:cell];
-    if (at.section == SectionLogs && at.row == 2 && !_asked[kClear]) [self confirmClearing];
-    if (at.section == SectionApps && _apps.count) [self choose:_apps[at.row] from:cell];
+    const NSInteger kind = [self kind:at.section];
+    if (kind == SectionLogs && at.row == 0) [self.navigationController pushViewController:[LogController new] animated:YES];
+    if (kind == SectionFiles) [self.navigationController pushViewController:[StoredController new] animated:YES];
+    if (kind == SectionLogs && at.row == 1 && !_exporting) [self exportFrom:cell];
+    if (kind == SectionLogs && at.row == 2 && !_asked[kClear]) [self confirmClearing];
+    if (kind == SectionApps && _apps.count) [self choose:_apps[at.row] from:cell];
 }
 
 - (void)choose:(NSDictionary *)app from:(UIView *)cell {
@@ -883,7 +891,13 @@ static NSString *const kClear = @"logs";    // a request without an app
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[EncoreController new]];
+    EncoreController *home = [EncoreController new], *help = [EncoreController new]; help.troubleshooting = YES;
+    UINavigationController *first = [[UINavigationController alloc] initWithRootViewController:home];
+    UINavigationController *second = [[UINavigationController alloc] initWithRootViewController:help];
+    first.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Home" image:[UIImage systemImageNamed:@"house"] tag:0];
+    second.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Troubleshooting" image:[UIImage systemImageNamed:@"wrench.and.screwdriver"] tag:1];
+    UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = @[first, second];
+    self.window.rootViewController = tabs;
     [self.window makeKeyAndVisible];
     removeZips();                           // of an export that was cut off
     // encore-patch sends them in this app's name.
@@ -900,7 +914,11 @@ static NSString *const kClear = @"logs";    // a request without an app
         }
         if (!value.length) value = [url.path stringByRemovingPercentEncoding];
         UIViewController *root = self.window.rootViewController;
-        // The main screen presents the download, so it has to be the one on screen.
+        // The home screen presents the download, so it has to be the one on screen.
+        if ([root isKindOfClass:UITabBarController.class] && value.length) {
+            UITabBarController *tabs = (UITabBarController *)root; tabs.selectedIndex = 0;
+            root = tabs.viewControllers.firstObject;
+        }
         if ([root isKindOfClass:UINavigationController.class] && value.length) {
             [(UINavigationController *)root popToRootViewControllerAnimated:NO];
             root = ((UINavigationController *)root).viewControllers.firstObject;
