@@ -3,7 +3,7 @@
 
   theos.py <roothide|rootless>
 
-The compatibility libraries cannot be built from this repository alone, so they are the ones of the author's 0.4.4 package, unpacked
+The compatibility libraries cannot be built from this repository alone, so they are the ones of the author's 0.4.5 package, unpacked
 at PACKAGE. For iOS 16 Encore16.dylib is added (ios16/). For iOS 17 there is a second set of them, made here: usr/lib/encore-lite/ios17.
 """
 import hashlib
@@ -16,11 +16,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-PACKAGE = Path('/Volumes/Data_Macintosh/iOS-developer/encore-lite/0.4.4/root')
+PACKAGE = Path('/Volumes/Data_Macintosh/iOS-developer/encore-lite/0.4.5/root')
 LAYOUT = ROOT / 'layout'
 TWEAKS = 'Library/MobileSubstrate/DynamicLibraries/'
 LC_REEXPORT_DYLIB = 0x8000001f
-APPS16 = '3271c4a94b82f1cedd303125d755557876e3ee36baf8fce17a636181d9b6146d'          # EncoreApps16.dylib of 0.4.4
+APPS16 = '957d85caffa533397e6741128b83a760942aa352994f94efdbd4817d2b520a9f'          # EncoreApps16.dylib of 0.4.5
 # Its initializers that must not run on iOS 17:
 SKIPPED = (
     '__ZN12_GLOBAL__N_126installGenericMetadataHookEv',     # parameter packs: iOS 17's Swift has them, and laid out its own way
@@ -29,6 +29,7 @@ SKIPPED = (
     '__ZN12_GLOBAL__N_17installEv',                         # names for classes that iOS 16's Swift cannot name
     'DiffableUpdates:_install',                             # iOS 17 allows batch updates next to a diffable data source
     'EmptyStates:_install',                                 # UIContentUnavailableConfiguration is iOS 17's own
+    'RenderingAttributes:_install',                         # on iOS 17 TextRedraw.m of Encore17.dylib does this
     '_EncoreInstallSymbolTransforms',                       # iOS 17 places custom symbols right by itself
 )
 # What it gets wrong and Encore16.dylib and Encore17.dylib have right (Iterators.swift), each with its async function pointer:
@@ -143,7 +144,7 @@ def long_compositions(d, address):
 def for_ios16(path):
     """What places custom symbols is Encore16.dylib's, which knows the SFSymbols tweak (shims/mobile/SymbolTransforms.m)."""
     if hashlib.sha256(path.read_bytes()).hexdigest() != APPS16:
-        fail('%s is not that of version 0.4.4' % path.name)
+        fail('%s is not that of version 0.4.5' % path.name)
     d = bytearray(path.read_bytes())
     address = {line.split()[-1]: int(line[:16], 16) for line in run('nm', path).splitlines() if line[0] != ' '}
     skip(d, address, ['_EncoreInstallSymbolTransforms'])
@@ -157,15 +158,16 @@ def for_ios16(path):
 def for_ios17(path):
     """Change EncoreApps16.dylib so that it leaves alone what iOS 17 can do itself."""
     if hashlib.sha256(path.read_bytes()).hexdigest() != APPS16:
-        fail('%s is not that of version 0.4.4' % path.name)
+        fail('%s is not that of version 0.4.5' % path.name)
     d = bytearray(path.read_bytes())
     symbols = [(int(line[:16], 16), line.split()[-1]) for line in run('nm', path).splitlines() if line[0] != ' ']
     address = {}
     for value, name in symbols:
         address.setdefault(name, value)
-    # Three initializers are called _install. The files are told apart by the functions beside them.
+    # Several initializers are called _install. The files are told apart by the functions beside them.
     ordered = sorted(symbols)
-    for file, names in (('EmptyStates', ('_install', '_update', '_nothing')), ('DiffableUpdates', ('_install', '_performBatchUpdates'))):
+    for file, names in (('EmptyStates', ('_install', '_update', '_nothing')), ('DiffableUpdates', ('_install', '_performBatchUpdates')),
+                        ('RenderingAttributes', ('_install', '_add', '_removeOne'))):
         found = [ordered[i][0] for i in range(len(ordered)) if tuple(name for _, name in ordered[i:i + len(names)]) == names]
         if len(found) != 1:
             fail('_install of %s is not as expected' % file)
@@ -233,7 +235,7 @@ def libraries():
     for_ios16(folder / 'EncoreApps16.dylib')
     places = for_ios17(folder / 'ios17/EncoreApps16.dylib')
     source = HERE / 'ios16'
-    companion(folder / 'Encore16.dylib', [source / 'Touches.mm', source / 'Pictures.mm', HERE / 'CodePages.m', HERE / 'TextRedraw.m',
+    companion(folder / 'Encore16.dylib', [source / 'Touches.mm', source / 'Pictures.mm', HERE / 'CodePages.m',
                                            ROOT / 'shims/mobile/SymbolTransforms.m'],
               [HERE / 'Iterators.swift', HERE / 'TabChoice.swift', source / 'Replacements.swift'],
               [HERE / 'LockedCameraCapture.swift', source / 'DockKit.swift', source / 'WorkoutKit.swift'])
@@ -257,7 +259,7 @@ def jobs(root, system, state):
         path.write_bytes(plistlib.dumps(dict(Label=label, ProgramArguments=program, RunAtLoad=True, UserName='root', **more)))
     job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'], KeepAlive=True)
     job('dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', state + '/requests'],
-        StartInterval=1800, ProcessType='Interactive', StandardOutPath=root + '/var/log/encore-patch.log',
+        StartInterval=1800, ProcessType='Interactive', EnablePressuredExit=False, StandardOutPath=root + '/var/log/encore-patch.log',
         StandardErrorPath=root + '/var/log/encore-patch.log', EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'})
 
 

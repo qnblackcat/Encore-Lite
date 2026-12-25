@@ -31,7 +31,8 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'observed': 'mobile/ObservedUpdates.swift',
            'visibility': 'mobile/ScrollVisibility.swift',
            'scroll': 'mobile/ScrollUpdates.swift', 'animation': 'mobile/AnimationCompletion.swift', 'scene': 'mobile/SceneChanges.swift', 'traits': 'mobile/TraitChanges.swift',
-           'section': 'mobile/ExpandedSection.swift', 'encore-section': 'mobile/ExpandedSection.swift'}
+           'section': 'mobile/ExpandedSection.swift', 'encore-section': 'mobile/ExpandedSection.swift',
+           'async-errors': 'mobile/AsyncErrors.swift'}
 
 
 def lines(*cmd):
@@ -123,6 +124,10 @@ def build(work, name, sdk, symbols, link):
     if name == 'anchors':
         if len([s for s in selected if '19defaultScrollAnchor' in s]) != 4:
             raise ValueError('Expected both defaultScrollAnchor methods and their opaque descriptors')
+    if name == 'async-errors':
+        for part in ('Scs8IteratorV4next9isolation', 'Scg8IteratorV4next9isolation'):
+            if not any(part in s for s in selected):
+                raise ValueError('Expected the client to call ' + part)
     if name in ('observed', 'lazy-lifetime'):
         observation = {s for s in imports if s.startswith('_$s11Observation')}
         if not observation or not any('0A9RegistrarV6access' in s for s in observation):

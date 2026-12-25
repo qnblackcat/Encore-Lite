@@ -83,13 +83,15 @@ extension TaskGroup.Iterator {
   }
 }
 
-extension ThrowingTaskGroup.Iterator where Failure == any Error {
+// These two throw `Failure`, a generic type: the caller has a place for the error and reads it from there. Thrown the ordinary way it stayed
+// in a register, and what the app took for the error was whatever that place held (Kiwi.com ended when a request took too long).
+extension ThrowingTaskGroup.Iterator {
   @_silgen_name("$sScg8IteratorV4nextxSgyYaKF")
   mutating func legacyNext() async throws -> Element?
 
   @_silgen_name("$sScg8IteratorV4next9isolationxSgScA_pSgYi_tYaq_YKF")
-  public mutating func _enc_next(isolation actor: isolated (any Actor)?) async throws -> Element? {
-    return try await self.legacyNext()
+  public mutating func _enc_next(isolation actor: isolated (any Actor)?) async throws(Failure) -> Element? {
+    do { return try await self.legacyNext() } catch { throw error as! Failure }
   }
 }
 
@@ -108,8 +110,8 @@ extension AsyncThrowingStream.Iterator {
   mutating func legacyNext() async throws -> Element?
 
   @_silgen_name("$sScs8IteratorV4next9isolationxSgScA_pSgYi_tYaq_YKF")
-  public mutating func _enc_next(isolation actor: isolated (any Actor)?) async throws -> Element? {
-    return try await self.legacyNext()
+  public mutating func _enc_next(isolation actor: isolated (any Actor)?) async throws(Failure) -> Element? {
+    do { return try await self.legacyNext() } catch { throw error as! Failure }
   }
 }
 

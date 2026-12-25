@@ -10,6 +10,10 @@ public struct WidgetLocation: Sendable, Hashable {
     public static var iPhoneWidgetsOnMac: WidgetLocation { Self(id: 1) }
     public static var carPlay: WidgetLocation { Self(id: 2) }
     public static var homeScreen: WidgetLocation { Self(id: 0) }
+    public static var lockScreen: WidgetLocation { Self(id: 3) }
+    public static var standBy: WidgetLocation { Self(id: 4) }
+    public static var watchFace: WidgetLocation { Self(id: 5) }
+    public static var smartStack: WidgetLocation { Self(id: 6) }
 }
 
 public enum ActivityFamily: Equatable { case small, medium }

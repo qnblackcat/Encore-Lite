@@ -165,7 +165,7 @@ def components(jailbreak, patcher, installer, launch, store, data):
     files[jobs % 'dev.encore.widget-memory'] = (job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'], KeepAlive=True), 0o644)
     files[jobs % 'dev.encore.patch'] = (job(
         'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application'], StartInterval=1800,
-        ProcessType='Interactive', StandardOutPath=root + '/var/log/encore-patch.log',
+        ProcessType='Interactive', EnablePressuredExit=False, StandardOutPath=root + '/var/log/encore-patch.log',
         StandardErrorPath=root + '/var/log/encore-patch.log',
         EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}), 0o644)
     return files

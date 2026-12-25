@@ -1,4 +1,4 @@
-// In Encore16.dylib and Encore17.dylib.
+// In Encore17.dylib. On iOS 16 shims/mobile/RenderingAttributes.m, in EncoreApps16.dylib, does this.
 //
 // A UITextView with TextKit 2 draws each paragraph in a view of its own. From iOS 18 on, asking the text view to draw again also
 // draws those views again; iOS 16 and 17 only mark the text view, which draws nothing itself. Gemini fades in new words by changing

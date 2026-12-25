@@ -49,6 +49,8 @@ static id modifyTraits(id receiver, SEL selector, Mutate mutate) {
 __attribute__((constructor)) static void installTraitConstruction(void) {
     Class traits = objc_getClass("UITraitCollection");
     if (!traits) return;
-    class_addMethod(object_getClass(traits), sel_registerName("traitCollectionWithTraits:"), (IMP)modifyTraits, "@@:@?");
-    class_addMethod(traits, sel_registerName("traitCollectionByModifyingTraits:"), (IMP)modifyTraits, "@@:@?");
+    // Not class_addMethod: AppSelectorGaps.m comes first with ones that change nothing, and those stayed. Shazam asked for a dark
+    // color, got the light one, and stopped because it was out of range.
+    class_replaceMethod(object_getClass(traits), sel_registerName("traitCollectionWithTraits:"), (IMP)modifyTraits, "@@:@?");
+    class_replaceMethod(traits, sel_registerName("traitCollectionByModifyingTraits:"), (IMP)modifyTraits, "@@:@?");
 }

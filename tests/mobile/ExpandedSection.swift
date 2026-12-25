@@ -24,6 +24,22 @@ private func storedSize<T>(_ type: T.Type) -> Int { MemoryLayout<T>.size }
             }
             withExtendedLifetime(AnyView(value)) {}
         }
+        // The other initializers have to write the same four fields, with nothing for the binding.
+        func check<P, C, F>(_ name: String, _ make: () -> Section<P, C, F>) {
+            for _ in 0..<32 {
+                let value = make()
+                guard storedSize(Section<P, C, F>.self) == MemoryLayout<(P, C, F, Binding<Bool>?)>.size,
+                      unsafeBitCast(value, to: (P, C, F, Binding<Bool>?).self).3 == nil else { print("Wrong fields from", name); exit(3) }
+                withExtendedLifetime(value) {}
+            }
+        }
+        let text = Text(verbatim: "Sample")
+        check("header, footer") { Section(header: text, footer: text) { text } }
+        check("footer") { Section(footer: text) { text } }
+        check("header") { Section(header: text) { text } }
+        check("content") { Section { text } }
+        check("key") { Section("Sample") { text } }
+        check("title") { Section(String(describing: size)) { text } }
         print("Section passed 128 alternating expansion and View erasure cycles with", size, "bytes")
     }
 }

@@ -59,10 +59,13 @@ def compare(rel, plain, moved, folder):
     for x, y in zip(a, b):
         if x == y and (isinstance(x, bytes) or x[2] not in PROVIDED.values()):
             continue
-        if isinstance(x, bytes) or isinstance(y, bytes) or x[:2] != y[:2] or not y[2].startswith('@loader_path/'):
+        if isinstance(x, bytes) or isinstance(y, bytes) or x[:2] != y[:2] or not y[2].startswith(('@loader_path/', '@rpath/e/')):
             return 'unexpected load command %s -> %s' % (x[:3], y[:3])
-        target = os.path.normpath(os.path.join(os.path.dirname(rel), y[2].removeprefix('@loader_path/')))
-        if os.path.dirname(target) != FOLDER or PROVIDED.get(os.path.basename(target)) != x[2] or not (folder / target).is_file():
+        if y[2].startswith('@rpath/e/'):
+            target = os.path.join('Frameworks/e', y[2].removeprefix('@rpath/e/'))
+        else:
+            target = os.path.normpath(os.path.join(os.path.dirname(rel), y[2].removeprefix('@loader_path/')))
+        if os.path.dirname(target) not in (FOLDER, 'Frameworks/e') or PROVIDED.get(os.path.basename(target)) != x[2] or not (folder / target).is_file():
             return '%s now loads %s, which is not there' % (x[2], target)
     return None
 

@@ -33,7 +33,9 @@ extern void encoreUpdateEmptyState(const void *controller);
 - (void)setObject:(id)object forKeyedSubscript:(NSString *)key { _custom[key] = object; }
 @end
 
-@implementation UIContentUnavailableView
+@implementation UIContentUnavailableView { BOOL _scrolls; }
+- (BOOL)isScrollEnabled { return _scrolls; }
+- (void)setScrollEnabled:(BOOL)scrolls { _scrolls = scrolls; }
 @end
 
 static char pending;

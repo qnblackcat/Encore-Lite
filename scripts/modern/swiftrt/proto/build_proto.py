@@ -131,7 +131,7 @@ def build():
     run(*cxx, '-DNDEBUG', HERE / 'reflection.cpp', '-o', reflection_o)
 
     # lookup.cpp: type names iOS 16 cannot decode, with a private copy of the 6.4.2 demangler in its own inline
-    # namespace. `ld -r` leaves encore_resolve_type_name as the only global symbol.
+    # namespace. `ld -r` leaves encore_resolve_type_name and encore_opaque_argument as the only global symbols.
     demangling = SRC / 'lib/Demangling'
     support = SRC / 'stdlib/public/LLVMSupport'
     headers = ['include/swift/AST/LayoutConstraintKind.h', 'include/swift/AST/RequirementKind.h']   # TypeDecoder.h
@@ -147,7 +147,7 @@ def build():
         run(*cxx, *private, source, '-o', obj)
         parts.append(obj)
     lookup_o = OUT / 'lookup.o'
-    run('ld', '-r', '-arch', 'arm64', '-exported_symbol', '_encore_resolve_type_name', *parts, '-o', lookup_o)
+    run('ld', '-r', '-arch', 'arm64', '-exported_symbol', '_encore_resolve_type_name', '-exported_symbol', '_encore_opaque_argument', *parts, '-o', lookup_o)
 
     miss = json.load(open(BUILD / 'missing.json'))
     wanted = {s for lib in miss.values() for s in lib['missing']} | EXTRA_EXPORTS

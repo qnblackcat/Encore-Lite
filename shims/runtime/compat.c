@@ -659,20 +659,28 @@ typedef MetadataResponse (*fn_otm)(size_t, const void *const *, const void *, un
 // dereferences it. Resolve the missing underlying type to () and the missing
 // conformance to NULL, like other missing types.
 extern const char encore_empty_tuple_fullmetadata __asm__("_$sytN");
+// What a descriptor iOS 16 misreads says (lookup.cpp): a type, or a witness table, which the name's accessor returns the same way.
+__attribute__((weak, visibility("hidden"))) const char *encore_opaque_argument(const void *desc, unsigned idx, size_t *length) { return NULL; }
+static const void *enc_opaque_argument(const void *const *args, const void *desc, unsigned idx) {
+    size_t length = 0;
+    const char *name = encore_opaque_argument(desc, idx, &length);
+    return name ? swift_getTypeByMangledNameInContext(name, length, desc, args) : NULL;
+}
 MetadataResponse swift_getOpaqueTypeMetadata2(size_t req, const void *const *args, const void *desc, unsigned idx) {
     static fn_otm fn; if (!fn) fn = (fn_otm)old_sym("swift_getOpaqueTypeMetadata");
     MetadataResponse r = { NULL, 0 };
     if (!desc) {
         r.Value = &encore_empty_tuple_fullmetadata + sizeof(void *); return r;
     }
-    if (fn) r = fn(req, args, desc, idx);
+    if (fn && !(r.Value = enc_opaque_argument(args, desc, idx))) r = fn(req, args, desc, idx);
     return r;
 }
 
 typedef const void *(*fn_otc)(const void *const *, const void *, unsigned);
 const void *swift_getOpaqueTypeConformance2(const void *const *args, const void *desc, unsigned idx) {
     static fn_otc fn; if (!fn) fn = (fn_otc)old_sym("swift_getOpaqueTypeConformance");
-    return fn && desc ? fn(args, desc, idx) : NULL;
+    const void *own = desc ? enc_opaque_argument(args, desc, idx) : NULL;
+    return own ? own : fn && desc ? fn(args, desc, idx) : NULL;
 }
 typedef const void *(*fn_ctp)(const void *, const void *);
 const void *swift_conformsToProtocol2(const void *type, const void *protocol) {

@@ -64,6 +64,18 @@ library iOS 16 lacks and was gone after 45 ms, before the helper, which looked e
 Since 0.4.2 the helper watches while SpringBoard starts the app, freezes it at once, and finds dyld in its memory by itself. That is inferred from
 crash reports; it has not run on such a phone. On the iPhone X it gives the same files as before, in a tenth of the time.
 
+The helper leaves out the Apple Watch app inside an app since 0.4.5, and each launch begins with another framework. Some phones give it only
+one or two threads for each launch, and the watch app used them up: Claude, Alexa and Authenticator stayed "still encrypted".
+
+## Large apps
+
+Since 0.4.5 `encore-patch auto` adapts each app in a process of its own and writes every program to disk as soon as it is rewritten. Before,
+it kept all of them in memory (860 MB for Gmail, 290 MB now), and iOS ended it. It began with the same app each time, so that one showed
+"adapting" forever and those after it never got their turn. A run that iOS ends counts as a failed attempt now, and that app goes last.
+
+An app that was updated by a version from 0.3.2 to 0.4.4 on a rootless phone could have our own libraries in its record as files of the app. Once the
+App Store's files were back it could not be adapted again ("cannot write ... encore-lite"). Such entries are ignored now.
+
 ## Changing an app's own pages
 
 Swift 5.7 has to be told about types with parameter packs by changing flags in the app's read-only pages (`writeImage` in `packs.cpp`). Until
@@ -89,6 +101,10 @@ On Dopamine the re-signed programs count as platform binaries, and iOS does not 
 So the libraries that need no rewriting are signed again too, decrypted first if need be (0.3.2; before it, ChatGPT stopped at launch). If one cannot be
 decrypted, the third attempt leaves it as it is.
 Of a universal library only the arm64 part is kept, which is the one apps load (0.3.3; before it, Grok stopped at launch).
+
+A program whose header would grow beyond 16 KB loads the libraries through `Frameworks/e`, a link to that folder: iOS 16 refuses longer headers on
+some phones with `EBADEXEC` (issue 7). On RootHide a file `_TrollStoreLite` is put beside the app, without which Dopamine's RootHide does not trust
+our signature and the app does not open (issue 10). Both are by yxm9264 (pull request 8), tested by them on an iPhone SE with iOS 16.3.1.
 
 RootHide is the same with the package's files in a folder whose name changes with each jailbreak. The apps note that name beside the
 libraries, and it is written again when it has changed.

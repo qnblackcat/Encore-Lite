@@ -15,6 +15,7 @@ public struct ShaderLibrary: Equatable, @unchecked Sendable {
         self.url = url
     }
     public subscript(dynamicMember name: String) -> ShaderFunction { ShaderFunction(library: self, name: name) }
+    public static subscript(dynamicMember name: String) -> ShaderFunction { ShaderFunction(library: .default, name: name) }
 }
 
 @available(iOS 17.0, *)

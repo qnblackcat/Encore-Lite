@@ -1,5 +1,6 @@
 #include "args.h"
 #include "decrypt.h"
+#include "inject.h"
 #include "fs.h"
 #include "log.h"
 
@@ -191,9 +192,10 @@ static int run_decrypt(const decrypt_args_t *a) {
 
     if (a->bundle_id && a->bundle_id[0]) {
         // A framework's dlopen in the target fails now and then, a different one each time. What is decrypted stays, and
-        // another launch does the rest. Stop after two launches in a row that add nothing.
+        // another launch does the rest. Stop after three launches in a row that add nothing.
         int left = count_encrypted(bundle_dst, 1), idle = 0;
-        for (int launch = 1; launch <= 8 && idle < 2; launch++) {
+        for (int launch = 1; launch <= 40 && idle < 3; launch++) {
+            inject_rotation = launch - 1;
             decrypt_bundle(a->bundle_src, bundle_dst, a->bundle_id);
             int now = count_encrypted(bundle_dst, 1);
             attrs_t at; attrs_init(&at);

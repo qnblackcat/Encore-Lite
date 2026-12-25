@@ -185,7 +185,8 @@ def compile_objects(work, modern=False):
                     *(pool.submit(run, [*cxx, *private, source, '-o', part]) for source, part in zip(decoder, parts))]
             for job in jobs:
                 job.result()
-        run(['ld', '-r', '-arch', 'arm64', '-exported_symbol', '_encore_decode_type_name', *parts, '-o', 'TypeNameDecoder.o'])
+        run(['ld', '-r', '-arch', 'arm64', '-exported_symbol', '_encore_decode_type_name', '-exported_symbol', '_encore_opaque_argument',
+             *parts, '-o', 'TypeNameDecoder.o'])
         objects += [work / 'VariadicGenerics.o', work / 'ClassNames.o', work / 'TypeNameDecoder.o']
         # RangeSet (iOS 18): Apple's sources with build_proto.py's one patch, as EncoreModern16 has them.
         for name in ('RangeSet', 'RangeSetRanges', 'DiscontiguousSlice'):
@@ -243,7 +244,7 @@ def compile_objects(work, modern=False):
            'storekit.o', '_StoreKit_SwiftUI', extra=checks_off + overlay_off)
         for name, abi in (('Dispatch', 'Dispatch'), ('CoreML', 'CoreML'), ('VisionKit', 'VisionKit'), ('CoreTransferable', 'CoreTransferable'), ('Codable', 'Swift'),
                           ('WebKitProxies', 'WebKit'), ('Accessibility', 'Accessibility'), ('PassKitLater', 'PassKit'), ('ToolPicker', 'PencilKit'),
-                          ('FileTypes', 'UniformTypeIdentifiers')):
+                          ('FileTypes', 'UniformTypeIdentifiers'), ('ShazamKit', 'ShazamKit'), ('Contacts', 'Contacts')):
             sw('Encore' + name, ['small/%s.swift' % name], 'small-%s.o' % name, abi, extra=checks_off + noauto + overlay_off)
         sw('EncoreDirections', ['small/Directions.swift'], 'small-Directions.o', 'SwiftUI', desk)
         c('small/ToolPicker.m')
@@ -283,7 +284,7 @@ def compile_objects(work, modern=False):
     if not modern:
         c('../older16/RetainRelease.s', clang + desk, False)
         c('../older16/Immortal.c', cdesk, False)
-        (work / 'immortal.s').write_text('.globl __swiftImmortalRefCount\n.set __swiftImmortalRefCount, 0x80000004ffffffff\n')
+        (work / 'immortal.s').write_text('.globl __swiftImmortalRefCount\n.set __swiftImmortalRefCount, 0xe0000004ffffffff\n')
         run(clang + desk + ['-c', 'immortal.s', '-o', 'immortal-count.o'])
         objects.append(work / 'immortal-count.o')
         for source, abi in (('WebSignIn', '_AuthenticationServices_SwiftUI'), ('Purchases', 'StoreKit'), ('Foreground', 'AppIntents')):

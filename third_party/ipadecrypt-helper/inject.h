@@ -13,6 +13,8 @@
 // through AMFI as a platform-binary call which iOS 15+ accepts.
 //
 // Returns count of images successfully decrypted+written under bundle_dst.
+// Encore Lite: which framework to begin with; counted up for each launch of the target.
+extern int inject_rotation;
 int inject_missing_frameworks(task_t task, mach_port_t exc,
                               const char *bundle_src,
                               const char *bundle_dst,

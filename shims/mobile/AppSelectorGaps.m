@@ -196,14 +196,18 @@ static void installMisc(void) {
         });
     }, "v@:@@?", NO);
     // Copies made "with a change" keep what they were given: a nil trait collection is not usable.
+#ifdef ENCORE_MODERN      // TraitMutations.m applies the changes
     add("UITraitCollection", "traitCollectionByModifyingTraits:", ^id(id self, id changes) { return self; }, "@@:@?", NO);
+#endif
     add("UITraitCollection", "traitCollectionByReplacingObject:forTrait:", ^id(id self, id value, id trait) { return self; }, "@@:@@", NO);
     add("UITraitCollection", "traitCollectionWithImageDynamicRange:", ^id(id self, NSInteger range) {
         return ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("currentTraitCollection"));
     }, "@@:q", YES);
+#ifdef ENCORE_MODERN      // TraitMutations.m applies the changes
     add("UITraitCollection", "traitCollectionWithTraits:", ^id(id self, id changes) {
         return ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("currentTraitCollection"));
     }, "@@:@?", YES);
+#endif
 }
 
 __attribute__((constructor))

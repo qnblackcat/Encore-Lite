@@ -446,7 +446,9 @@ static void collect_candidates(const char *bundle_src,
             if (S_ISDIR(st.st_mode)) {
                 if (strcmp(cur->dir, bundle_src) == 0 &&
                     (strcmp(e->d_name, "PlugIns") == 0 ||
-                     strcmp(e->d_name, "Extensions") == 0)) continue;
+                     strcmp(e->d_name, "Extensions") == 0 ||
+                     // Encore Lite: programs for the watch cannot be loaded, and each try costs one of the few threads
+                     strcmp(e->d_name, "Watch") == 0)) continue;
                 stk_t *n = malloc(sizeof(*n));
                 if (!n) continue;
                 n->dir = strdup(child);
@@ -654,6 +656,8 @@ static void tp_destroy(threadpool_t *tp) {
 
 // ----- inject_missing_frameworks (the orchestrator) -------------------------
 
+int inject_rotation = 0;
+
 int inject_missing_frameworks(task_t task, mach_port_t exc,
                               const char *bundle_src,
                               const char *bundle_dst,
@@ -700,6 +704,18 @@ int inject_missing_frameworks(task_t task, mach_port_t exc,
 
     fwvec_t fws = {0};
     collect_candidates(bundle_src, runtime, imgs, img_count, &fws);
+
+    // Encore Lite: some targets give only one or two threads for each launch. Begin with another framework every time, so that
+    // one that cannot be loaded does not take the place of all others.
+    if (fws.count > 1) {
+        int by = inject_rotation % fws.count;
+        fw_t *turned = malloc(sizeof(fw_t) * (size_t)fws.count);
+        if (turned) {
+            for (int i = 0; i < fws.count; i++) turned[i] = fws.items[(i + by) % fws.count];
+            memcpy(fws.items, turned, sizeof(fw_t) * (size_t)fws.count);
+            free(turned);
+        }
+    }
 
     // Keys of every bundle framework we're responsible for loading. The
     // dep-gate in the topo loop blocks ONLY on these (intra-bundle load
@@ -835,7 +851,8 @@ int inject_missing_frameworks(task_t task, mach_port_t exc,
             int rc = target_call(task, hijack, exc, target_dlopen,
                                   scratch_path, 0x2 /* RTLD_NOW */,
                                   0, 0, 0, 0, 0, &handle, 15000);
-            mach_vm_deallocate(task, scratch_path, spages);
+            // Encore Lite: after a timeout the thread still reads the path, and the target ended when that was gone.
+            if (rc == 0) mach_vm_deallocate(task, scratch_path, spages);
 
             if (rc != 0 || handle == 0) {
                 attrs_t a; attrs_init(&a);

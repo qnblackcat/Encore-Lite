@@ -486,6 +486,27 @@ Other causes found with real apps:
   stopped at the format check and did nothing, and Glovo's `Section(isExpanded:)` kept iOS 16's three-field layout while its code built the
   four-field one, which stopped it when the store wall first drew (0.4.4, issue 6). `MissingClasses` already read all three formats.
 
+Found for 0.4.5:
+
+- A list update without changes still ended Grok and Muse on iOS 16.0: 0.4.3 recognized diffable lists by the Objective-C class of the data
+  source, and Swift's is not a subclass of it. `DiffableUpdates.m` asks `_isConnectedToDiffableDataSource` now, the flag UIKit checks itself.
+- `traitCollectionWithTraits:` and `traitCollectionByModifyingTraits:` changed nothing: a placeholder was installed before the real one
+  (`TraitMutations.m`). Shazam got a light color where it had asked for a dark one.
+- A generic struct with a parameter pack and a fixed layout had all fields at offset 0. iOS 16 takes the pack flag for an extra argument and
+  copies over the offsets, which only a completion function writes again (`restoreAfterArguments` in `packs.cpp`; Kiwi.com).
+- An opaque type that is itself generic over a pack was not found: iOS 16 reads its name from the wrong place (`encore_opaque_argument`).
+- `__swiftImmortalRefCount` has its three highest bits equal now. dyld can only save such absolute values for the next launch, and ended
+  Airbnb with "unencodeable absolute symbol value" while saving the old one. The runtime looks at the lower bits only.
+- `URL.path(percentEncoded:)` and, before iOS 16.7, `host(percentEncoded:)` end the app for a URL without that part (`URL.swift`, `forced.txt`).
+- `CNContact: Identifiable` (Beeper), `SHManagedSession` and `BNNSGraph` (Shazam) are stand-ins. The last always fails, as documented for a
+  model that cannot be compiled; Shazam recognizes songs without it.
+- `next(isolation:)` of `AsyncThrowingStream` and throwing task groups threw its error the ordinary way, but its type is generic: the caller
+  reads the error from a place of its own, and ended when a sequence failed (Kiwi.com; `tests/mobile/AsyncErrors.swift`).
+- Rendering attributes of a TextKit 2 text view that changed were not drawn (`RenderingAttributes.m`; Gemini's answers fade in that way, issue 12).
+- An app whose `Section` has the newer layout got iOS 16's initializers for six other ways to make one, which write a field less (issue 14).
+- An app that freezes where it asks for Apple Pay (`canMakePaymentsUsingNetworks:`) waits for iOS's `passd`. In issue 6 that process was
+  stuck itself, the same one for 90 minutes. Restarting the phone helps; nothing here is involved.
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
 photo picker is always a sheet, map features cannot be selected, and there are no function plots.

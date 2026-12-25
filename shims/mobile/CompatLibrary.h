@@ -13,7 +13,9 @@ static inline bool encoreIsCompatLibrary(const char *path) {
 }
 
 // Whether an image inside an app's bundle is one of ours, put there by tweak/patcher: not the app's own code.
-static inline bool encoreIsEmbedded(const char *path) { return strstr(path, "/Frameworks/encore-lite/") != NULL; }
+static inline bool encoreIsEmbedded(const char *path) {
+    return strstr(path, "/Frameworks/encore-lite/") != NULL || strstr(path, "/Frameworks/e/") != NULL;
+}
 
 // EncoreModern: registers a relinked image's method-list selector slots (shims/modern/runtime/ModernImages.c).
 // Callbacks that may realize an image's classes call it first; absent from the iOS 16 SwiftUI build.

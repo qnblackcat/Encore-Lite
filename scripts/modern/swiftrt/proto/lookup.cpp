@@ -36,6 +36,7 @@
 using namespace swift;
 using namespace swift::Demangle;
 
+extern "C" const char *encore_opaque_argument(const void *descriptor, unsigned index, size_t *length);
 struct TypeNameParts { const char *text; uintptr_t length; };
 extern "C" SWIFT_CC(swift) TypeNameParts swift_getTypeName(const Metadata *, bool qualified);
 extern "C" SWIFT_CC(swift) const Metadata *swift_getTypeByMangledNameInContext(const char *, size_t, const void *,
@@ -290,6 +291,18 @@ TypeLookupErrorOr<MetadataPackOrValue> decodeName(StringRef name, const Substitu
 // come back here.
 thread_local bool askingSystem = false;
 
+// Without this a step that finds nothing is reported as "unknown error" (the TypeLookupErrorOr of a null value).
+TypeLookupErrorOr<MetadataPackOrValue> found(const Metadata *type, const char *what, const ContextDescriptor *context,
+                                             const Metadata *subject = nullptr) {
+  if (type) return MetadataPackOrValue(type);
+  Dl_info image = {};
+  const char *file = context && dladdr(context, &image) && image.dli_fname ? strrchr(image.dli_fname, '/') : nullptr;
+  TypeNameParts name = subject ? swift_getTypeName(subject, true) : TypeNameParts{"", 0};
+  os_log_error(OS_LOG_DEFAULT, "encore: %{public}s %{public}s+0x%lx %{public}.*s", what, file ? file + 1 : "?",
+               context ? (unsigned long)((const char *)context - (const char *)image.dli_fbase) : 0, (int)name.length, name.text);
+  return TypeLookupError(what);
+}
+
 class Builder {
   Demangler &dem;
   const Substitution &subst;
@@ -475,7 +488,8 @@ public:
     if (gathered.isError()) return *gathered.getError();
     auto accessor = type->getAccessFunction();
     if (!accessor) return TypeLookupError("type has no accessor");
-    return BuiltType(accessor(MetadataState::Abstract, llvm::ArrayRef<const void *>(keys.data(), keys.size())).Value);
+    return found(accessor(MetadataState::Abstract, llvm::ArrayRef<const void *>(keys.data(), keys.size())).Value,
+                 "no metadata for the type", type);
   }
 
   TypeLookupErrorOr<BuiltType> createNominalType(BuiltTypeDecl decl, BuiltType parent) const {
@@ -496,14 +510,21 @@ public:
   TypeLookupErrorOr<BuiltType> resolveOpaqueType(NodePointer node,
                                                  llvm::ArrayRef<llvm::ArrayRef<BuiltType>> genericArgs,
                                                  unsigned ordinal) {
-    if (node->getKind() != Node::Kind::OpaqueTypeDescriptorSymbolicReference) return BuiltType();
+    if (node->getKind() != Node::Kind::OpaqueTypeDescriptorSymbolicReference) {
+      os_log_error(OS_LOG_DEFAULT, "encore: opaque type named in text: %{public}s", remangle(node, dem).c_str());
+      return TypeLookupError("an opaque type is named in text");
+    }
     auto descriptor = (const ContextDescriptor *)node->getIndex();
     std::vector<BuiltType> args;
     for (auto level : genericArgs) args.insert(args.end(), level.begin(), level.end());
     std::vector<const void *> keys;
     auto gathered = keyArguments(descriptor->Parent.get(), args, nullptr, keys);
     if (gathered.isError()) return *gathered.getError();
-    return BuiltType(swift_getOpaqueTypeMetadata(MetadataState::Complete, keys.data(), descriptor, ordinal).Value);
+    size_t length;
+    const char *name = encore_opaque_argument(descriptor, ordinal, &length);
+    return found(name ? swift_getTypeByMangledNameInContext(name, length, descriptor, keys.data())
+                      : swift_getOpaqueTypeMetadata(MetadataState::Complete, keys.data(), descriptor, ordinal).Value,
+                 "no metadata for the opaque type", descriptor);
   }
 
   TypeLookupErrorOr<BuiltType> createSymbolicExtendedExistentialType(NodePointer shapeNode,
@@ -688,7 +709,8 @@ public:
                                             protocol->getRequirementBaseDescriptor(), requirement)
           .Value;
     };
-    if (base.isMetadata()) return BuiltType(project(base.getMetadata()));
+    if (base.isMetadata())
+      return found(project(base.getMetadata()), "a type lacks the conformance its member needs", protocol, base.getMetadata());
     if (!base.isMetadataPack()) return TypeLookupError("member of a NULL type");
     auto pack = base.getMetadataPack();
     std::vector<const Metadata *> types;
@@ -824,6 +846,20 @@ __attribute__((constructor)) void installConformanceHook() {
 }
 
 } // namespace
+
+// The name of an opaque type's underlying type or conformance, if iOS 16 cannot find it: a generic signature with packs, values or
+// conditional ~Copyable has more parts than iOS 16 knows, and it reads the name from the middle of them. swift_getOpaqueTypeMetadata
+// answered nothing then (Kiwi.com: a modifier that is generic over a pack). Otherwise null.
+extern "C" __attribute__((visibility("default"))) const char *
+encore_opaque_argument(const void *descriptor, unsigned index, size_t *length) {
+  auto opaque = dyn_cast_or_null<OpaqueTypeDescriptor>((const ContextDescriptor *)descriptor);
+  if (!opaque || !opaque->isGeneric() || index >= opaque->getNumUnderlyingTypeArguments()) return nullptr;
+  auto flags = opaque->getGenericContextHeader().Flags;
+  if (!flags.hasTypePacks() && !flags.hasConditionalInvertedProtocols() && !flags.hasValues()) return nullptr;
+  auto name = opaque->getUnderlyingTypeArgument(index);
+  *length = name.size();
+  return name.data();
+}
 
 struct encore_type_lookup {   // TypeLookupErrorOr<TypeInfo> as iOS 16 returns it
   const Metadata *metadata;

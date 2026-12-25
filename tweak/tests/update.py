@@ -59,13 +59,14 @@ def check(args):
                                 *(['--embed', libraries] if embed else []), *more], capture_output=True, text=True)
             if r.returncode:
                 raise RuntimeError(bundle + ': ' + r.stderr[-300:])
+            return [line.strip()[:120] for line in r.stdout.splitlines() if 'Frameworks/encore-lite/' in line]
         subprocess.run(['cp', '-cR', app, d / 'patched.app'], check=True)
         rewrite(app, d / 'first', was)
         merge(d / 'first', d / 'patched.app')
-        rewrite(d / 'patched.app', d / 'second', new, '--again', 'yes')
+        ours = rewrite(d / 'patched.app', d / 'second', new, '--again', 'yes')
         merge(d / 'second', d / 'patched.app')
         rewrite(app, d / 'fresh', new)
-        files, names, wrong = 0, 0, []
+        files, names, wrong = 0, 0, ['took a library of ours for one of the app: ' + line for line in ours]
         for f in sorted((d / 'fresh').rglob('*')):
             if not f.is_file() or f.suffix == '.metallib' or 'encore-lite' in f.parts:
                 continue

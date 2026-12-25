@@ -438,6 +438,24 @@ void restoreAfterArguments(ClassMetadata *metadata, const TypeContextDescriptor 
   }
 }
 
+// In a struct or enum they are the field offsets. A type whose layout the compiler knew has them in its pattern and no completion
+// function that would write them again: every field was at 0, and SwiftUI read a modifier's @State from the wrong place (Kiwi.com).
+void restoreAfterArguments(ValueMetadata *metadata, const TypeContextDescriptor *description,
+                           const GenericMetadataPattern *anyPattern) {
+  auto *pattern = static_cast<const GenericValueMetadataPattern *>(anyPattern);
+  if (!pattern->hasExtraDataPattern()) return;
+  auto *extra = pattern->getExtraDataPattern();
+  const size_t header = sizeof(ValueMetadata) / sizeof(void *);
+  size_t first = description->getGenericArgumentOffset() +
+                 description->getGenericContext()->getGenericContextHeader().NumKeyArguments;
+  for (size_t i = first; i < first + extraArgumentsOnIOS16(description); i++) {
+    size_t at = i - header;
+    if (at >= extra->OffsetInWords && at < size_t(extra->OffsetInWords) + extra->SizeInWords)
+      reinterpret_cast<uintptr_t *>(metadata)[i] =
+          reinterpret_cast<const uintptr_t *>(extra->Pattern.get())[at - extra->OffsetInWords];
+  }
+}
+
 MetadataResponse instantiate(MetadataRequest request, const void *const *arguments,
                              const TypeContextDescriptor *description) {
   const auto &header = typeHeader(description);
@@ -478,6 +496,7 @@ MetadataResponse instantiate(MetadataRequest request, const void *const *argumen
   auto instantiateFn = reinterpret_cast<InstantiateFn>(pattern->InstantiationFunction.get());
   Metadata *metadata = instantiateFn(description, e->key, pattern);
   if (auto *cls = dyn_cast<ClassMetadata>(metadata)) restoreAfterArguments(cls, description, pattern);
+  else restoreAfterArguments(static_cast<ValueMetadata *>(metadata), description, pattern);
   metadata = markCanonical(metadata, description, pattern);
   auto *classDescription = dyn_cast<ClassDescriptor>(description);
   const MethodTables *tables = classDescription ? takeMethodTables(classDescription) : nullptr;
