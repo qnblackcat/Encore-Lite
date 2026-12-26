@@ -292,6 +292,22 @@ static void hookedLayout(UIView *self, SEL _cmd) {
     }
 }
 
+// The App Store keeps the list of updates it was given. After App Store compatibility was turned off, that still had the versions for a newer
+// iOS, and offered them. Ask for a new list once after each change of the switch.
+static void reloadUpdates(void) {
+    NSString *const key = @"EncoreLiteCompatibility", *now = access(kSpoofOff.fileSystemRepresentation, F_OK) == 0 ? @"off" : @"on";
+    if ([[NSUserDefaults.standardUserDefaults stringForKey:key] isEqual:now]) return;
+    Class updates = objc_getClass("ASDUpdatesService"); SEL service = sel_registerName("defaultService"), reload = sel_registerName("reloadFromServer");
+    if (![updates respondsToSelector:service]) return;
+    [NSUserDefaults.standardUserDefaults setObject:now forKey:key];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        id shared = ((id (*)(id, SEL))objc_msgSend)(updates, service);
+        if (![shared respondsToSelector:reload]) return;
+        ((void (*)(id, SEL))objc_msgSend)(shared, reload);
+        os_log(OS_LOG_DEFAULT, "EncoreStore: compatibility is %{public}@, asked for a new list of updates", now);
+    });
+}
+
 // On the main thread, once the App Store runs. While a library is loaded, this thread holds dyld's lock. Another one that is setting up a class can
 // want that lock, and a message to the same class from here then waits for it forever: the App Store stayed black (issue 47).
 static void begin(void) {
@@ -301,11 +317,12 @@ static void begin(void) {
         buttons = [NSHashTable weakObjectsHashTable];
         readInstalledApps();
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:NSOperationQueue.mainQueue
-                                                    usingBlock:^(NSNotification *note) { refresh(); }];
+                                                    usingBlock:^(NSNotification *note) { refresh(); reloadUpdates(); }];
         Method lay = class_getInstanceMethod(offer, @selector(layoutSubviews));
         if (lay) origLayout = method_setImplementation(lay, (IMP)hookedLayout);
         os_log(OS_LOG_DEFAULT, "EncoreStore: loaded (decrypt.day=%d, spoofOff=%d)", active(), (int)(access(kSpoofOff.fileSystemRepresentation, F_OK) == 0));
         refresh();                              // buttons that were laid out before
+        reloadUpdates();
     }
 }
 

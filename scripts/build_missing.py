@@ -305,6 +305,10 @@ def compile_objects(work, modern=False):
     # ---- iOS 17 to 18.4: single functions, also part of the package's EncoreGaps (tweak/helpers) -------------------
     if not modern:
         sw('EncoreNewer', ['../newer/Functions.swift'], 'newer.o', extra=checks_off + noauto)
+        sw('EncoreSyncEngine', ['../newer/SyncEngine.swift'], 'SyncEngine.o', 'CloudKit', extra=checks_off + noauto)
+        (work / 'lapack.s').write_text(''.join('.globl "%s"\n"%s" = "%s"\n' % (new, new, old) for new, old in newer_lapack(sdk)))
+        run(clang + desk + ['-c', 'lapack.s', '-o', 'lapack.o'])
+        objects.append(work / 'lapack.o')
         compiled(['clang++', '-std=c++17', '-isysroot', sdk, '-target', 'arm64-apple-macosx14.0', '-mcpu=apple-a9', '-O2', '-D_LIBCPP_DISABLE_AVAILABILITY',
                   '-c', ROOT / 'shims/newer/MemoryResource.cpp', '-o', 'memory-resource.o'], 'memory-resource.o', False)
 
@@ -332,9 +336,14 @@ def compile_objects(work, modern=False):
     c('frameworks/AppIntentsResolvers.s')
     if not modern:      # EncoreModern16 links the fuller type-name lookup (swiftrt/proto/lookup.cpp)
         c('frameworks/AppIntentsLookup.c')
-        for framework in ('MapKit', '_MapKit_SwiftUI', 'Charts', 'AuthenticationServices'):
+        for framework in ('MapKit', '_MapKit_SwiftUI', 'Charts', 'AuthenticationServices', 'Accelerate', '_PhotosUI_SwiftUI', 'libswiftCoreML.dylib'):
             stub = work / (framework + '.tbd')
-            stub.write_text((ROOT / 'build/sdk131/ios16_tbds' / (framework + '.tbd')).read_text().replace('arm64-ios', 'arm64-macos'))
+            text = (ROOT / 'build/sdk131/ios16_tbds' / (framework + '.tbd')).read_text()
+            if not text.startswith('---'):      # an overlay: only a list of names
+                text = ("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: '/usr/lib/swift/%s'\n"
+                        "exports:\n  - targets: [ arm64-ios ]\n    symbols: [ %s ]\n...\n" % (
+                            framework, ', '.join("'%s'" % n for n in text.split() if n.startswith('_$s'))))
+            stub.write_text(text.replace('arm64-ios', 'arm64-macos'))
             objects.append(stub)
         # On iOS these live in UIFoundation; the Mac SDK the link runs against would bind them to AppKit.
         tbd = work / 'EncoreUIFoundation.tbd'
@@ -347,6 +356,21 @@ def compile_objects(work, modern=False):
     settle()
     compilers.shutdown()
     return objects
+
+
+def newer_lapack(sdk):
+    """Accelerate's BLAS and LAPACK have a second set of names since iOS 16.4, with $NEWLAPACK at the end: (new name, iOS 16's name).
+
+    Same arguments, but the old functions called the Fortran way return a double where the new ones return a float: those are left out."""
+    folder = Path(str(sdk)) / 'System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A'
+    names = {n for tbd in folder.glob('*.tbd') for n in re.findall(r"(_\w+)\$NEWLAPACK(?![\w$])", tbd.read_text())}
+    headers = ''.join((folder / 'Headers' / h).read_text() for h in ('lapack.h', 'blas_new.h'))
+    floats = {'_' + n for n in re.findall(r'^float\s+(\w+)_\(', headers, re.MULTILINE)}
+    old = set(re.findall(r'[A-Za-z0-9_$.]+', (ROOT / 'build/sdk131/ios16_tbds/Accelerate.tbd').read_text()))
+    if len(names) < 1000 or len(floats) < 50:
+        raise ValueError('Accelerate has changed: %d names, %d of them return a float' % (len(names), len(floats)))
+    return [(n + '$NEWLAPACK', n if n.startswith('_cblas_') else n + '_') for n in sorted(names - floats)
+            if (n if n.startswith('_cblas_') else n + '_') in old]
 
 
 OWN_MODULES = re.compile(r'\b(EncoreViews|EncoreCoord|EncoreIntents|EncoreTransitions|EncoreUnitCurve)\b')

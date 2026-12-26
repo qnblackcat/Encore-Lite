@@ -732,6 +732,8 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
                 if ordinal in only or (ent['name'].startswith('_$s') and ordinal in used):
                     macho.set_import_ordinal(data, ent, compat_ord)
                     stand_in += 1
+        for off in unneeded_loads(data):
+            struct.pack_into('<I', data, off, macho.LC_LOAD_WEAK_DYLIB)
     except Exception as e:  # leave the imports as they were
         print('stand-in analysis skipped: %s' % e, file=sys.stderr)
 
@@ -744,6 +746,24 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
                 weak_missing=sum(weak_missing.values()),
                 weak_by_lib=dict(weak_missing), weak_desc=len(weak_desc),
                 rehomed=rehomed, stand_in=stand_in)
+
+
+def unneeded_loads(data):
+    """Load commands of Swift libraries iOS 16 lacks, from which nothing has to be there. A system library that is only linked
+    stops dyld as surely as a missing symbol, and leaves no symbol to find it by (Teams)."""
+    needed = {e['libord'] for e in macho.parse_imports(bytes(data))['entries'] if not e['weak']}
+    images, found, ordinal, off = ios16_cache_images(), [], 0, 32
+    for _ in range(struct.unpack_from('<I', data, 16)[0]):
+        cmd, cmdsize = struct.unpack_from('<II', data, off)
+        if cmd in macho.DYLIB_CMDS:
+            ordinal += 1
+            name_off, = struct.unpack_from('<I', data, off + 8)
+            path = data[off + name_off:data.index(b'\0', off + name_off)].decode('utf-8', 'replace')
+            if (cmd == macho.LC_LOAD_DYLIB and ordinal not in needed and path.startswith('/usr/lib/swift/')
+                    and not ios16_exports(path) and images and path not in images):
+                found.append(off)
+        off += cmdsize
+    return found
 
 
 def sign(path, entitlements, signer='codesign'):

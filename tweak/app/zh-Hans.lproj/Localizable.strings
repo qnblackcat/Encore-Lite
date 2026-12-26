@@ -12,7 +12,7 @@
 "starting" = "正在启动…";
 "store.compatibility" = "App Store 兼容模式";
 "store.enabled" = "App Store 会将设备识别为 iOS 18.7，允许下载需要 iOS 17 或 18 的 App。关闭后，可避免 App 更新到需要打补丁的版本。";
-"store.disabled" = "App Store 将设备识别为 iOS %@。需要更高版本 iOS 的 App 无法下载或更新。";
+"store.disabled" = "App Store 将设备识别为 iOS %@。需要更高版本 iOS 的 App 无法下载或更新。下次打开 App Store 时，更新列表会随之刷新。";
 "store.downloads" = "从 decrypt.day 下载";
 "store.downloads.on" = "关闭“App Store 兼容模式”后，需要更高版本 iOS 的 App 会显示“获取*”。轻点即可安装由第三方网站 decrypt.day 提供的已解密副本。";
 "store.downloads.off" = "当前通过 App Store 下载。开启后，可从 decrypt.day 下载需要更高版本 iOS 的 App。";

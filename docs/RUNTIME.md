@@ -589,6 +589,28 @@ Found for 0.4.12:
 - Kiwi.com without tweak injection ends in `swift_getAssociatedTypeWitness`, called by SwiftUI: the `Value` of its key `switchToTab` is a type
   with a parameter pack (issue 6, with Choicy). `/private/var/tmp/encore-no-hooks` gives the same 84 frames.
 
+Found for 0.4.13:
+
+- `StaticArrays.c` typed nothing from 0.4.5 to 0.4.12: since then `__swiftImmortalRefCount` has two more bits set, and it compared with the old
+  value. An array that the compiler laid out in the program has no element type, and Foundation then took its strings for objects (Teams, Goodnotes,
+  issues 28 and 38; most likely Airbnb on 16.2, issue 6, which ended in `_NSJSONReader validForJSON:`). Lists of `Float` are typed too.
+  `tests/runtime/StaticArrayKinds.m` runs on a Mac.
+- On iOS 16.0 to 16.3 the signal went when an app went online (issues 29, 43, 46, 54). CommCenter reads the names of the kinds of the app's
+  extensions, and one that iOS 16 does not know has none: `strlen(NULL)`, below `-[NEPathEventObserver handleEvent:forPID:UUID:]`.
+  `EncoreCellular` leaves those out. Found by qnblackcat.
+- The App Store stayed black (issue 47): `EncoreStore` sent messages from its constructor. That thread holds dyld's lock, another one was in the
+  `+initialize` of the same class and wanted the lock. Constructors in iOS's own apps only queue their work now. A report of type 509 has no
+  crashed thread, but every thread's frames in `stackshot`.
+- ElleKit ended `encore-patch probe` on some phones when `EncoreApps16` hooked functions there ("the check did not finish", issues 26 and 37).
+  It only looks names up, so it hooks nothing now.
+- `popoverCore` has to return iOS 16's own popover (`missing/swiftui/Popover.c` says why), and shaders of newer compilers have attributes with a
+  type. Both and the functions in `shims/newer` come from joshrad-dev's work on Goodnotes (issue 28).
+- `CKSyncEngine` (iOS 17) never syncs here (`shims/newer/SyncEngine.swift`); Rex called it at address 0 (issue 40).
+- A weak reference to an object that is being deallocated gives nil instead of ending the app (`mobile/WeakReferences.c`, LINUX DO, issue 41).
+- A layout that asks for the data source while that is being set made ChatGPT run out of stack (`mobile/DataSourceInvalidation.m`).
+- Accelerate's functions with `$NEWLAPACK` (iOS 16.4) are the old ones under another name, except those that return a `float`: the old ones
+  return a `double` there.
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
 photo picker is always a sheet, map features cannot be selected, and plots of a function do not exist.

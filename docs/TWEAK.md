@@ -19,7 +19,9 @@ with its license. It carried AppSync Unified too until 0.2.0. Other repositories
 2. launchd starts `encore-patch auto` when the folder of installed apps changes. It takes apps that are as the App Store
    delivered them and require iOS 17 to 18, and for each: decrypts a copy, asks this system which imports it lacks, rewrites the
    binaries and shader libraries, signs them, keeps the originals and replaces the files. A failure is tried three times.
-3. `EncoreApps16` and the smaller libraries provide what the apps ask for. `widget-memory` raises the widgets' memory limit.
+3. `EncoreCellular` ([source](../tweak/cellular/EncoreCellular.m)), in CommCenter, keeps apps with extensions of kinds iOS 16 does not know from
+   ending the service that runs the modem. On RootHide, tweak injection has to be on for CommCenter.
+4. `EncoreApps16` and the smaller libraries provide what the apps ask for. `widget-memory` raises the widgets' memory limit.
 
 The app does not open until step 2 has finished, about 20 to 60 seconds after the download, or longer when others are in line before it.
 `EncoreLaunch` ([source](../tweak/launch/EncoreLaunch.m)), in SpringBoard, shows an alert when it is opened before that, instead of

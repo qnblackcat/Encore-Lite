@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every test that runs on a Mac, several at a time: the whole suite before a release.
 
-  run_all.py --old PACKAGE        PACKAGE: the .deb (iphoneos-arm) of the version users update from
+  run_all.py --old PACKAGE [--jobs N]     PACKAGE: the .deb (iphoneos-arm) of the version users update from
 """
 import argparse
 import subprocess
@@ -18,7 +18,9 @@ from parity_macho import APPS  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--old', required=True)
-    old = str(Path(ap.parse_args().old).resolve())
+    ap.add_argument('--jobs', type=int, default=4)      # at a time: each app needs several hundred MB of disk
+    args = ap.parse_args()
+    old = str(Path(args.old).resolve())
     each = [('parity', ['parity_macho.py']), ('relocate', ['relocate.py']), ('embed', ['embed_macho.py']),
             ('update', ['update.py', '--old', old]), ('update-embed', ['update.py', '--old', old, '--embed'])]
     jobs = [('localization', ['localization.py']), ('waiting', ['waiting.py']), ('instructions', ['instructions.py']), ('metallib', ['parity_metallib.py'])]
@@ -34,7 +36,7 @@ def main():
         print('rc=%d %s %ds %s' % (p.returncode, name, time.time() - began, said), flush=True)
         return p.returncode
 
-    with ThreadPoolExecutor(4) as pool:         # each app needs several hundred MB of disk
+    with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, jobs))
     print('DONE failures: %d of %d' % (sum(map(bool, results)), len(results)))
     return 1 if any(results) else 0

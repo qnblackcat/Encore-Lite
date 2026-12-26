@@ -71,7 +71,7 @@ static int copy_range(int in, int out, char *buffer, off_t from, off_t to) {
 enum { OK, FAIL_LAYOUT, FAIL_OPEN, FAIL_SIGNATURE, FAIL_MAP, FAIL_REMAP, FAIL_WRITE, FAIL_SAME };
 static const char *const kReasons[] = {"ok", "layout", "open", "signature", "map", "remap", "write", "still_encrypted"};
 
-static int decrypt_program(const char *src, const char *dst, const char *part) {
+static int decrypt_program(const char *src, const char *dst, const char *part, volatile int *error) {
     int in = open(src, O_RDONLY);
     struct stat st;
     program_t p;
@@ -79,10 +79,15 @@ static int decrypt_program(const char *src, const char *dst, const char *part) {
     if ((p.cryptoff & (PAGE - 1)) || (off_t)p.cryptoff + p.cryptsize > st.st_size) return FAIL_LAYOUT;
 
     fsignatures_t signature = { .fs_file_start = 0, .fs_blob_start = (void *)(uintptr_t)p.signature, .fs_blob_size = p.signature_size };
-    if (fcntl(in, F_ADDFILESIGS_RETURN, &signature) == -1) return FAIL_SIGNATURE;
+    if (fcntl(in, F_ADDFILESIGS_RETURN, &signature) == -1) { *error = errno; return FAIL_SIGNATURE; }
     char *plain = mmap(NULL, p.cryptsize, PROT_READ | PROT_EXEC, MAP_PRIVATE, in, p.cryptoff);
-    if (plain == MAP_FAILED) return FAIL_MAP;
-    if (mremap_encrypted(plain, p.cryptsize, p.cryptid, (uint32_t)p.header.cputype, (uint32_t)p.header.cpusubtype) != 0) return FAIL_REMAP;
+    if (plain == MAP_FAILED) {
+        // Refused on some phones with RootHide (issue 9). The kernel wants the pages executable, but not from the start.
+        *error = errno;
+        plain = mmap(NULL, p.cryptsize, PROT_READ, MAP_PRIVATE, in, p.cryptoff);
+        if (plain == MAP_FAILED || mprotect(plain, p.cryptsize, PROT_READ | PROT_EXEC) != 0) return FAIL_MAP;
+    }
+    if (mremap_encrypted(plain, p.cryptsize, p.cryptid, (uint32_t)p.header.cputype, (uint32_t)p.header.cpusubtype) != 0) { *error = errno; return FAIL_REMAP; }
 
     char *buffer = malloc(CHUNK);
     int out = open(part, O_CREAT | O_TRUNC | O_WRONLY, 0755);
@@ -116,11 +121,13 @@ static int needs_work(const char *path) {
 static int one(const char *src, const char *dst) {
     char part[4096];
     if (!needs_work(dst) || (size_t)snprintf(part, sizeof(part), "%s.plain", dst) >= sizeof(part)) return 0;
+    volatile int *error = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);      // what the child was told, for the log
+    if (error == MAP_FAILED) return 0;
     pid_t pid = fork();
-    if (pid < 0) return 0;
+    if (pid < 0) { munmap((void *)error, PAGE); return 0; }
     if (pid == 0) {
         alarm(60);              // the system's decryption service may not answer
-        _exit(decrypt_program(src, dst, part));
+        _exit(decrypt_program(src, dst, part, error));
     }
     int status = 0;
     pid_t w;
@@ -135,8 +142,10 @@ static int one(const char *src, const char *dst) {
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
         attrs_str(&a, "reason", WIFSIGNALED(status) ? "signal" : code < (int)(sizeof(kReasons) / sizeof(*kReasons)) ? kReasons[code] : "unknown");
         attrs_int(&a, "signal", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+        attrs_int(&a, "errno", *error);
         emit(LOG_WARN, "image.failed", &a, "cannot decrypt %s without a launch", strrchr(dst, '/') + 1);
     }
+    munmap((void *)error, PAGE);
     return done;
 }
 

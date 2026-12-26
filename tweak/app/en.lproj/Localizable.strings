@@ -12,7 +12,7 @@
 "starting" = "Starting…";
 "store.compatibility" = "App Store compatibility";
 "store.enabled" = "The App Store sees iOS 18.7, so it offers apps that need iOS 17 or 18. Turn this off to keep apps from updating to versions that have to be patched.";
-"store.disabled" = "The App Store sees iOS %@. Apps that need a newer one cannot be downloaded or updated.";
+"store.disabled" = "The App Store sees iOS %@. Apps that need a newer one cannot be downloaded or updated. The list of updates changes the next time you open the App Store.";
 "store.downloads" = "decrypt.day downloads";
 "store.downloads.on" = "Apps that need a newer iOS show GET* in the App Store, which installs a decrypted copy from decrypt.day instead of Apple's. This works with App Store compatibility off.";
 "store.downloads.off" = "Downloads go through the App Store. Turn this on to get apps that need a newer iOS from decrypt.day.";
