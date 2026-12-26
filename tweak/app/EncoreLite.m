@@ -916,7 +916,7 @@ static NSString *const kClear = @"logs";    // a request without an app
 // The home tab has the sections before SectionFiles, the other one the rest.
 - (NSInteger)kind:(NSInteger)section { return _troubleshooting ? SectionFiles + section : section; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _troubleshooting ? SectionCount - SectionFiles : SectionFiles; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionDecryptDay ? hasDecryptDay() : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 4 : 1; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionDecryptDay ? hasDecryptDay() : section == SectionUpdates ? (_updates.on ? 1 : 2) : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 4 : 1; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionApps ? @"Apps for a newer iOS" : section == SectionFiles ? @"Files" : section == SectionLogs ? @"Logs" : nil; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)index {
     const NSInteger section = [self kind:index];
@@ -927,7 +927,7 @@ static NSString *const kClear = @"logs";    // a request without an app
         ? @"Apps that need a newer iOS show GET* in the App Store, which installs a decrypted copy from decrypt.day instead of Apple's. This works with App Store compatibility off."
         : @"Downloads go through the App Store. Turn this on to get apps that need a newer iOS from decrypt.day.";
     if (section == SectionUpdates) return _updates.on ? @"When a new version of Encore Lite patches differently, it updates all patched apps by itself, one after the other."
-        : @"After an update of Encore Lite, patched apps keep their older patch until you tap one and choose Update Patch. Newly installed apps are still patched by themselves.";
+        : @"After an update of Encore Lite, patched apps keep their older patch until you choose Update All Patches, or tap one and choose Update Patch. Newly installed apps are still patched by themselves.";
     return _switch.on ? @"The App Store sees iOS 18.7, so it offers apps that need iOS 17 or 18. Turn this off to keep apps from updating to versions that have to be patched."
         : [NSString stringWithFormat:@"The App Store sees iOS %@. Apps that need a newer one cannot be downloaded or updated.", UIDevice.currentDevice.systemVersion];
 }
@@ -942,6 +942,11 @@ static NSString *const kClear = @"logs";    // a request without an app
     } else if (kind == SectionDecryptDay) {
         content.text = @"decrypt.day downloads";
         cell.accessoryView = _decryptDay;
+    } else if (kind == SectionUpdates && at.row == 1) {
+        const NSUInteger count = [self updatable].count;
+        content.text = count ? [NSString stringWithFormat:@"Update All Patches (%lu)", (unsigned long)count] : @"Update All Patches";
+        content.textProperties.color = count ? self.view.tintColor : UIColor.secondaryLabelColor;
+        if (count) cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionUpdates) {
         content.text = @"Update patches automatically";
         cell.accessoryView = _updates;
@@ -997,7 +1002,38 @@ static NSString *const kClear = @"logs";    // a request without an app
     if (kind == SectionLogs && at.row == 1) [self.navigationController pushViewController:[CrashController new] animated:YES];
     if (kind == SectionLogs && at.row == 2 && !_exporting) [self exportFrom:cell];
     if (kind == SectionLogs && at.row == 3 && !_asked[kClear]) [self confirmClearing];
+    if (kind == SectionUpdates && at.row == 1 && [self updatable].count) [self confirmUpdatingAll];
     if (kind == SectionApps && _apps.count) [self choose:_apps[at.row] from:cell];
+}
+
+// The apps with an older patch that have not been asked about yet, one whose update failed among them.
+- (NSArray<NSString *> *)updatable {
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    for (NSDictionary *app in _apps) {
+        NSString *identifier = app[@"id"];
+        if ([text(app[@"state"]) isEqual:@"outdated"] && !_asked[identifier] && ![_working[@"id"] isEqual:identifier]) [found addObject:identifier];
+    }
+    return found;
+}
+- (void)confirmUpdatingAll {
+    const NSUInteger count = [self updatable].count;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Update all patches?"
+        message:count == 1 ? @"1 app is updated. It closes while it is updated."
+            : [NSString stringWithFormat:@"%lu apps are updated one after the other. Each one closes while it is updated.", (unsigned long)count]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Update All" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self updateAll]; }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+// encore-patch takes the requests one after the other.
+- (void)updateAll {
+    for (NSString *identifier in [self updatable]) {
+        NSDate *now = NSDate.date;
+        NSString *error = ask(identifier, @"adapt");
+        if (error) { [self tell:@"Could not ask encore-patch" because:error]; break; }
+        _asked[identifier] = now;
+    }
+    [self.tableView reloadData];
 }
 
 - (void)choose:(NSDictionary *)app from:(UIView *)cell {
