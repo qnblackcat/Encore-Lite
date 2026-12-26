@@ -84,6 +84,7 @@ const std::map<std::string, std::string> kRenamed = {
     {"_$s9WidgetKit19IntentConfigurationV4kind6intent8provider7contentACyxq_GSS_xmqd__q_5EntryQyd__ctc0C0Qyd__RszAA0C16TimelineProviderRd__lufC", "_$encoreIntentConfiguration"},
     {"_$s7SwiftUI5ImageV10systemNameACSS_tcfC", "_$encoreImageSystemName"},
     {"_$s7SwiftUI5ImageV10systemName13variableValueACSS_SdSgtcfC", "_$encoreImageSystemVariable"},
+    {"_$s10Foundation19AttributedSubstringV13setAttributesyyAA18AttributeContainerVF", "_$encoreSetAttributes"},
     {"__availability_version_check", "_encore_availability_check"},
 };
 

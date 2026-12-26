@@ -8,6 +8,22 @@ private func encoreLinear(_ c: Float) -> Float {
     return c < 0 ? -v : v
 }
 
+// SwiftUI keeps its environment in the traits while it updates a view, and a color it made reads its value from there; without it
+// the light one (Claude's chat turned white in dark mode: it also asks outside an update). So the last traits that had it are kept,
+// one for light and one for dark.
+private final class EncoreEnvironmentTraits: @unchecked Sendable {
+    static let shared = EncoreEnvironmentTraits()
+    private let lock = NSLock()
+    private var seen: [UIUserInterfaceStyle: UITraitCollection] = [:]
+    func current(for style: UIUserInterfaceStyle) -> UITraitCollection {
+        let traits = UITraitCollection.current, key = "_environmentWrapper"
+        lock.lock(); defer { lock.unlock() }
+        guard traits.responds(to: NSSelectorFromString(key)) else { return traits }
+        if traits.value(forKey: key) != nil { seen[style] = traits; return traits }
+        return seen[style] ?? traits
+    }
+}
+
 private func encoreGamma(_ c: Float) -> Float {
     let a = abs(c)
     let v = a <= 0.0031308 ? a * 12.92 : 1.055 * powf(a, 1 / 2.4) - 0.055
@@ -48,8 +64,10 @@ extension Color {
 
     @available(iOS 17.0, *)
     public func resolve(in environment: EnvironmentValues) -> Color.EncoreSwiftUIMissing::Resolved {
+        let style: UIUserInterfaceStyle = environment.colorScheme == .dark ? .dark : .light
         let traits = UITraitCollection(traitsFrom: [
-            UITraitCollection(userInterfaceStyle: environment.colorScheme == .dark ? .dark : .light),
+            EncoreEnvironmentTraits.shared.current(for: style),
+            UITraitCollection(userInterfaceStyle: style),
             UITraitCollection(accessibilityContrast: environment.colorSchemeContrast == .increased ? .high : .normal),
         ])
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

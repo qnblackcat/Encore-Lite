@@ -379,6 +379,9 @@ RENAMED_IMPORTS = {
     # iOS 16's SwiftUI rejects a symbol name it does not list before looking it up (shims/mobile/SymbolImages.swift).
     '_$s7SwiftUI5ImageV10systemNameACSS_tcfC': '_$encoreImageSystemName',
     '_$s7SwiftUI5ImageV10systemName13variableValueACSS_SdSgtcfC': '_$encoreImageSystemVariable',
+    # iOS 16's ends the app for a range that is the string's first "\n" (shims/mobile/AttributedSubstring.swift).
+    '_$s10Foundation19AttributedSubstringV13setAttributesyyAA18AttributeContainerVF':
+        '_$encoreSetAttributes',
     # `#available` up to the app's minimum; only EncoreModern16 has it (shims/modern/runtime/Availability.c).
     '__availability_version_check': '_encore_availability_check',
 }
