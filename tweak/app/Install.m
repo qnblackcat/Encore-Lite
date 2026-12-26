@@ -1,3 +1,4 @@
+#import "../Localization.h"
 #import "Install.h"
 #include <fcntl.h>
 #include <objc/message.h>
@@ -97,7 +98,7 @@ static NSString *installedPath(NSString *identifier) {
 static NSString *install(NSString *ipa, NSString *identifier, NSDictionary *metadata, void (^progress)(NSString *)) {
     id workspace = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
     SEL run = NSSelectorFromString(@"installApplication:withOptions:error:usingBlock:");
-    if (![workspace respondsToSelector:run]) return @"This iOS version has no installer Encore Lite knows.";
+    if (![workspace respondsToSelector:run]) return EL(@"install.unsupported");
     NSDictionary *options = @{
         @"CFBundleIdentifier": identifier, @"AllowInstallLocalProvisioned": @YES,
         @"iTunesMetadata": [NSPropertyListSerialization dataWithPropertyList:metadata format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil],
@@ -105,10 +106,10 @@ static NSString *install(NSString *ipa, NSString *identifier, NSDictionary *meta
     NSError *error = nil;
     BOOL ok = ((BOOL (*)(id, SEL, NSURL *, NSDictionary *, NSError **, void (^)(NSDictionary *)))objc_msgSend)(workspace, run, [NSURL fileURLWithPath:ipa], options, &error, ^(NSDictionary *step) {
         NSNumber *percent = [step isKindOfClass:NSDictionary.class] ? step[@"PercentComplete"] : nil;
-        if ([percent isKindOfClass:NSNumber.class]) progress([NSString stringWithFormat:@"Installing… %d%%", percent.intValue]);
+        if ([percent isKindOfClass:NSNumber.class]) progress([NSString stringWithFormat:EL(@"install.progress"), percent.intValue]);
     });
     NSLog(@"encore-install: %@ %d %@", identifier, ok, error);
-    return ok ? nil : [NSString stringWithFormat:@"iOS did not install the app: %@", error.localizedDescription ?: @"unknown error"];
+    return ok ? nil : [NSString stringWithFormat:EL(@"install.failed"), error.localizedDescription ?: EL(@"install.unknown")];
 }
 
 // encore-patch signs the app again, and adapts it if it needs a newer iOS. Then it removes the mark.
@@ -118,9 +119,9 @@ static NSString *waitUntilReady(NSString *identifier, NSString *state) {
     for (NSDate *start = NSDate.date; -start.timeIntervalSinceNow < 600; sleep(1)) @autoreleasepool {
         if (access(markOf(identifier).fileSystemRepresentation, F_OK)) return nil;
         NSDictionary *failure = [NSDictionary dictionaryWithContentsOfFile:failures][identifier];
-        if (failure && ![failure isEqual:old]) return [NSString stringWithFormat:@"The app is installed but could not be made ready: %@", failure[@"reason"]];
+        if (failure && ![failure isEqual:old]) return [NSString stringWithFormat:EL(@"install.patchError"), ELReason(failure[@"reason"])];
     }
-    return @"The app is installed, but preparing it is taking too long. Export the logs to see why.";
+    return EL(@"install.timeout");
 }
 
 void EncoreInstallIPA(NSString *ipa, NSString *itemID, NSString *name, NSString *state, void (^progress)(NSString *), void (^completion)(NSString *)) {
@@ -128,8 +129,8 @@ void EncoreInstallIPA(NSString *ipa, NSString *itemID, NSString *name, NSString 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *info = infoOfIPA(ipa);
         NSString *identifier = text(info[@"CFBundleIdentifier"]), *minimum = text(info[@"MinimumOSVersion"]), *error = nil;
-        if (!identifier.length || [identifier containsString:@"/"] || [identifier hasPrefix:@"."]) error = @"The download is not an app iOS can read.";
-        else if (minimum.intValue >= 26) error = [NSString stringWithFormat:@"This app needs iOS %@. Encore Lite adapts apps up to iOS 18.", minimum];
+        if (!identifier.length || [identifier containsString:@"/"] || [identifier hasPrefix:@"."]) error = EL(@"install.invalid");
+        else if (minimum.intValue >= 26) error = [NSString stringWithFormat:EL(@"install.version"), minimum];
         else {
             NSMutableDictionary *metadata = [@{@"itemId": @(itemID.longLongValue), @"softwareVersionBundleId": identifier, @"kind": @"software",
                                                // Which release this is, in Apple's own numbering, is not known. Without a number the App Store
@@ -138,14 +139,14 @@ void EncoreInstallIPA(NSString *ipa, NSString *itemID, NSString *name, NSString 
             if (name.length) metadata[@"itemName"] = name;
             metadata[@"bundleShortVersionString"] = text(info[@"CFBundleShortVersionString"]);
             metadata[@"bundleVersion"] = text(info[@"CFBundleVersion"]);
-            report(@"Installing…");
+            report(EL(@"install.start"));
             NSString *mark = markOf(identifier);
             [NSFileManager.defaultManager createDirectoryAtPath:mark.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-            if (![(installedPath(identifier) ?: @"") writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil]) error = @"Could not prepare the installation.";
+            if (![(installedPath(identifier) ?: @"") writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil]) error = EL(@"install.prepareError");
             else if ((error = install(ipa, identifier, metadata, report))) unlink(mark.fileSystemRepresentation);
         }
         unlink(ipa.fileSystemRepresentation);
-        if (!error) { report(@"Preparing the app for this iPhone…"); error = waitUntilReady(identifier, state); }
+        if (!error) { report(EL(@"install.prepare")); error = waitUntilReady(identifier, state); }
         dispatch_async(dispatch_get_main_queue(), ^{ completion(error); });
     });
 }

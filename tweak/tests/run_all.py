@@ -21,7 +21,7 @@ def main():
     old = str(Path(ap.parse_args().old).resolve())
     each = [('parity', ['parity_macho.py']), ('relocate', ['relocate.py']), ('embed', ['embed_macho.py']),
             ('update', ['update.py', '--old', old]), ('update-embed', ['update.py', '--old', old, '--embed'])]
-    jobs = [('waiting', ['waiting.py']), ('instructions', ['instructions.py']), ('metallib', ['parity_metallib.py'])]
+    jobs = [('localization', ['localization.py']), ('waiting', ['waiting.py']), ('instructions', ['instructions.py']), ('metallib', ['parity_metallib.py'])]
     jobs += [('classic ' + app, ['classic_fixups.py', str(HERE.parents[1] / 'local/rewrite' / app / 'decrypted')])
              for app in ('com.airbnb.app', 'com.ubercab.UberClient', 'com.duolingo.DuolingoMobile', 'com.getdropbox.Dropbox')]
     jobs += [('%s %s' % (name, app), [*command, app]) for app in APPS for name, command in each]

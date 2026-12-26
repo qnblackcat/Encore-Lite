@@ -7,6 +7,7 @@
 // OfferButton is a plain UIView whose taps the App Store handles elsewhere, so a tap recognizer on the button takes them first.
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import "../Localization.h"
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
@@ -134,8 +135,6 @@ static NSString *adamIDForAppName(NSString *name) {
 
 // ---- the button ----
 
-static NSString *const kGet = @"GET*", *const kOpen = @"OPEN";
-
 @interface EncoreStoreButton : NSObject        // what was added to one OfferButton
 @property (nonatomic, weak) UIView *button;
 @property (nonatomic, strong) UITapGestureRecognizer *tap;
@@ -160,9 +159,11 @@ static NSString *const kGet = @"GET*", *const kOpen = @"OPEN";
         if (!adamID) {
             os_log(OS_LOG_DEFAULT, "EncoreStore: no adam ID for '%{public}@'", name ?: @"?");
             dispatch_async(dispatch_get_main_queue(), ^{
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Encore Lite" message:@"This app could not be looked up. Try again, or open its own page first."
-                                                                        preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                NSString *message = ELText(@"This app could not be looked up. Try again, or open its own page first.",
+                                           @"未找到此 App。请重试，或先打开它的详情页。");
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Encore Lite" message:message
+                                                                         preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:ELText(@"OK", @"好") style:UIAlertActionStyleDefault handler:nil]];
                 UIViewController *top = self.button.window.rootViewController;
                 while (top.presentedViewController) top = top.presentedViewController;
                 [top presentViewController:alert animated:YES completion:nil];
@@ -263,13 +264,15 @@ static void hookedLayout(UIView *self, SEL _cmd) {
     // Laid out again without a new title from the App Store: it still means what it said before it was replaced here.
     EncoreStoreButton *before = stateOf(self, NO);
     if (before.shown && [text isEqualToString:before.shown] && (name == before.name || [name isEqualToString:before.name])) text = before.original;
-    BOOL download = cloud || [text isEqualToString:@"GET"] || [text isEqualToString:kGet];
+    NSString *getTitle = ELText(@"GET*", @"获取*");
+    BOOL download = cloud || [text isEqualToString:@"GET"] || [text isEqualToString:@"获取"] || [text isEqualToString:getTitle];
+    BOOL update = [text isEqualToString:@"UPDATE"] || [text isEqualToString:@"更新"];
     NSString *identifier = name ? installedApps[name] : nil;
     static NSMutableDictionary *logged;                         // app -> its last state
     if (!logged) logged = [NSMutableDictionary dictionary];
     NSString *line = [NSString stringWithFormat:@"store=%@ installed=%@", cloud ? @"cloud" : text, identifier];
     if (name && ![logged[name] isEqual:line]) { logged[name] = line; os_log(OS_LOG_DEFAULT, "EncoreStore: '%{public}@' %{public}@", name, line); }
-    if (!download && ![text isEqualToString:@"UPDATE"]) return;
+    if (!download && !update) return;
 
     if (!identifier && !active()) {         // the App Store's own business
         if (before.shown && [title.text isEqualToString:before.shown]) title.text = text;
@@ -280,11 +283,11 @@ static void hookedLayout(UIView *self, SEL _cmd) {
     state.original = text;
     state.name = name;
     if (identifier && download) {
-        show(state, kOpen, title, cloud);
+        show(state, ELText(@"OPEN", @"打开"), title, cloud);
         state.openIdentifier = identifier;
-    } else if (download || [text isEqualToString:@"UPDATE"]) {
+    } else {
         if (identifier) return;                 // a real update of an installed app
-        show(state, kGet, title, cloud);
+        show(state, getTitle, title, cloud);
     }
 }
 

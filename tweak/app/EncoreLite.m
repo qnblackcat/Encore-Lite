@@ -22,6 +22,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 #include <zlib.h>
+#import "../Localization.h"
 #import "DecryptDay.h"
 #import "Install.h"
 #include <objc/message.h>
@@ -101,7 +102,7 @@ static NSString *settle(NSMutableDictionary<NSString *, NSDate *> *asked) {
         [asked removeObjectForKey:identifier];
         if (text(result[@"error"]).length || !said) said = text(result[@"error"]);
     }
-    return said;
+    return ELReason(said);
 }
 
 // ---- App Store compatibility ------------------------------------------------
@@ -247,7 +248,7 @@ static NSString *causeOf(NSData *report, NSString **frames) {
     }
     NSString *type = text(exception[@"type"]), *signal = text(exception[@"signal"]);
     if (type.length) return signal.length ? [NSString stringWithFormat:@"%@ (%@)", type, signal] : type;
-    return text(termination[@"indicator"]).length ? text(termination[@"indicator"]) : @"Unknown reason";
+    return text(termination[@"indicator"]).length ? text(termination[@"indicator"]) : EL(@"crashes.unknown");
 }
 // Those of the listed apps: app, process, date, path and cause.
 static NSArray<NSDictionary *> *crashes(NSArray<NSDictionary *> *apps) {
@@ -392,7 +393,7 @@ static NSString *readable(NSString *line) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Live Log";
+    self.title = EL(@"logs.live");
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     _text = [[UITextView alloc] initWithFrame:self.view.bounds];
     _text.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -415,7 +416,7 @@ static NSString *readable(NSString *line) {
 - (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self toEnd]; }
 - (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated]; [_timer invalidate]; _timer = nil; }
 - (void)showButton {
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:_paused ? @"Resume" : @"Pause" style:UIBarButtonItemStylePlain target:self action:@selector(toggle)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:_paused ? EL(@"logs.resume") : EL(@"logs.pause") style:UIBarButtonItemStylePlain target:self action:@selector(toggle)];
 }
 // What is written meanwhile is not lost: the files are read on from where this stopped.
 - (void)toggle { _paused = !_paused; [self showButton]; if (!_paused) { [self update]; [self toEnd]; } }
@@ -429,7 +430,7 @@ static NSString *readable(NSString *line) {
     if (_patch.shortened) { _text.text = @""; _patch.shortened = NO; }          // by encore-patch, or cleared
     for (NSString *line in [_decrypt lines]) [lines addObject:readable(line)];
     if (!lines.count) {
-        if (!_text.text.length) [self show:@"Nothing has been logged yet.\n" color:UIColor.secondaryLabelColor];
+        if (!_text.text.length) [self show:EL(@"logs.empty") color:UIColor.secondaryLabelColor];
         return;
     }
     // Stay where the user scrolled to, unless that is the end.
@@ -469,8 +470,8 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     return self;
 }
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = @"Stored Files";
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Delete All" style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeletingAll)];
+    [super viewDidLoad]; self.title = EL(@"files.stored");
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:EL(@"delete.all") style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeletingAll)];
     self.navigationItem.rightBarButtonItem.tintColor = UIColor.systemRedColor;
 }
 // What "Delete All" asks for: each app with files, and what a cut-off run left, if none is at work.
@@ -497,32 +498,32 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     _kept = kept; _temporary = names; _busy = busy;
     self.navigationItem.rightBarButtonItem.enabled = [self deletable].count > 0;
     if (changed) [self.tableView reloadData];
-    if (error.length) [self tell:@"That did not work" because:error];
+    if (error.length) [self tell:EL(@"error.operation") because:error];
 }
 - (void)tell:(NSString *)title because:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"ok") style:UIAlertActionStyleDefault handler:nil]];
     [(self.presentedViewController ?: self) presentViewController:alert animated:YES completion:nil];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)(section ? _temporary.count : _kept.count), 1); }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
-    if (section) return @"Temporary";
+    if (section) return EL(@"files.temporary");
     unsigned long long all = 0; for (NSDictionary *app in _kept) all += [app[@"kept"] unsignedLongLongValue];
-    return all ? [@"App Store files, " stringByAppendingString:sizeText(all)] : @"App Store files";
+    return all ? [NSString stringWithFormat:EL(@"files.size"), sizeText(all)] : EL(@"files.originals");
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-    return section ? @"Decrypted copies, while an app is being patched. They are removed when that ends."
-        : @"The files that patching replaced, still encrypted. They are only needed to restore an app.";
+    return section ? EL(@"files.temporary.hint")
+        : EL(@"files.originals.hint");
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)at {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration valueCellConfiguration]; NSString *key = kClean;
     if (at.row >= (NSInteger)(at.section ? _temporary.count : _kept.count)) {
-        content.text = @"Nothing"; content.textProperties.color = UIColor.secondaryLabelColor;
+        content.text = EL(@"files.empty"); content.textProperties.color = UIColor.secondaryLabelColor;
         cell.selectionStyle = UITableViewCellSelectionStyleNone; key = nil;
     } else if (at.section) {
-        content.text = _temporary[at.row]; content.secondaryText = _busy ? @"In use" : @"Left behind";
+        content.text = _temporary[at.row]; content.secondaryText = _busy ? EL(@"files.inUse") : EL(@"files.left");
     } else {
         NSDictionary *app = _kept[at.row]; key = app[@"id"];
         content.text = app[@"name"]; content.secondaryText = sizeText([app[@"kept"] unsignedLongLongValue]);
@@ -541,11 +542,11 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     if (_asked[key]) return;
     NSString *folder = app ? stateFile([NSString stringWithFormat:@"apps/%@/originals", key]) : [kTemporary stringByAppendingPathComponent:_temporary[at.row]];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:app ? app[@"name"] : _temporary[at.row] message:folder preferredStyle:UIAlertControllerStyleActionSheet];
-    if (app) [sheet addAction:[UIAlertAction actionWithTitle:@"View File List" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self list:app]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Open in Filza" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self openInFilza:folder]; }]];
+    if (app) [sheet addAction:[UIAlertAction actionWithTitle:EL(@"files.view") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self list:app]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:EL(@"files.filza") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self openInFilza:folder]; }]];
     if (app || !_busy)
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Delete…" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmDeleting:app]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [sheet addAction:[UIAlertAction actionWithTitle:EL(@"files.delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmDeleting:app]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     UITableViewCell *cell = [table cellForRowAtIndexPath:at];
     sheet.popoverPresentationController.sourceView = cell; sheet.popoverPresentationController.sourceRect = cell.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
@@ -554,14 +555,14 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     NSArray *files = [NSDictionary dictionaryWithContentsOfFile:stateFile([NSString stringWithFormat:@"apps/%@/record.plist", app[@"id"]])][@"files"];
     UIViewController *page = [UIViewController new]; UITextView *view = [UITextView new];
     view.editable = NO; view.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular]; view.textContainerInset = UIEdgeInsetsMake(12, 8, 12, 8);
-    view.text = files.count ? [files componentsJoinedByString:@"\n"] : @"The list cannot be read.";
+    view.text = files.count ? [files componentsJoinedByString:@"\n"] : EL(@"files.unreadable");
     page.view = view; page.title = app[@"name"];
     [self.navigationController pushViewController:page animated:YES];
 }
 - (void)openInFilza:(NSString *)folder {
     NSURL *url = [NSURL URLWithString:[@"filza://view" stringByAppendingString:[folder stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet]]];
     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
-        if (!opened) [self tell:@"Could not open Filza" because:@"Is it installed?"];
+        if (!opened) [self tell:EL(@"files.filza.error") because:EL(@"files.filza.hint")];
     }];
 }
 - (void)askToDelete:(NSArray<NSString *> *)keys {
@@ -573,7 +574,7 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     }
     self.navigationItem.rightBarButtonItem.enabled = [self deletable].count > 0;
     [self.tableView reloadData];
-    if (error) [self tell:@"Could not ask encore-patch" because:error];
+    if (error) [self tell:EL(@"error.request") because:error];
 }
 - (void)confirmDeletingAll {
     // Only what the question is about, should the lists change meanwhile.
@@ -581,21 +582,21 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     for (NSDictionary *app in _kept) if ([keys containsObject:app[@"id"]]) { count++; bytes += [app[@"kept"] unsignedLongLongValue]; }
     if (!keys.count) return;
     if (!count) { [self confirmDeleting:nil]; return; }
-    NSString *what = count == 1 ? @"1 app" : [NSString stringWithFormat:@"%lu apps", (unsigned long)count];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Delete the App Store files of %@?", what]
-        message:[NSString stringWithFormat:@"This frees %@ and cannot be undone. The apps keep working, but they can no longer be restored: not here, and not when Encore Lite is removed. To get them back you would have to download them again.", sizeText(bytes)]
+    NSString *what = count == 1 ? EL(@"files.oneApp") : [NSString stringWithFormat:EL(@"files.appCount"), (unsigned long)count];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:EL(@"files.delete.title"), what]
+        message:[NSString stringWithFormat:EL(@"files.delete.allWarning"), sizeText(bytes)]
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Delete All" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self askToDelete:keys]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"delete.all") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self askToDelete:keys]; }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)confirmDeleting:(NSDictionary *)app {
     NSString *key = app ? app[@"id"] : kClean;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:app ? [NSString stringWithFormat:@"Delete the App Store files of %@?", app[@"name"]] : @"Delete the temporary files?"
-        message:app ? @"This cannot be undone. The app keeps working, but it can no longer be restored: not here, and not when Encore Lite is removed. To get it back you would have to download it again."
-                    : @"They are left from a run that was cut off. Nothing needs them." preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:app ? [NSString stringWithFormat:EL(@"files.delete.title"), app[@"name"]] : EL(@"files.delete.temporary")
+        message:app ? EL(@"files.delete.warning")
+                    : EL(@"files.delete.left") preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         [self askToDelete:@[key]];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -616,9 +617,9 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     NSData *data = [NSData dataWithContentsOfFile:self.crash[@"path"]]; NSString *frames = @"";
     NSString *cause = data ? causeOf(data, &frames) : self.crash[@"cause"];
     NSString *all = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-    view.text = [NSString stringWithFormat:@"%@\n%@\n\n%@\n\n%@\n---- full report ----\n%@", self.crash[@"process"],
+    view.text = [NSString stringWithFormat:@"%@\n%@\n\n%@\n\n%@\n%@\n%@", self.crash[@"process"],
         [NSDateFormatter localizedStringFromDate:self.crash[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle],
-        cause, frames, all ?: @"The report is gone."];
+        cause, frames, EL(@"crashes.full"), all ?: EL(@"crashes.gone")];
     self.view = view;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(share)];
 }
@@ -642,7 +643,7 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     NSArray<NSDictionary *> *_crashes;           // nil while they are read
 }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Recent Crashes"; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = EL(@"crashes"); }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -652,13 +653,13 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)_crashes.count, 1); }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-    return @"Crashes of the last week, of apps for a newer iOS and their extensions. An app that iOS ends to free memory leaves no report.";
+    return EL(@"crashes.hint");
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)at {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
     if (!_crashes.count) {
-        content.text = _crashes ? @"No crashes" : @"Reading reports…"; content.textProperties.color = UIColor.secondaryLabelColor;
+        content.text = _crashes ? EL(@"crashes.none") : EL(@"crashes.reading"); content.textProperties.color = UIColor.secondaryLabelColor;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
         NSDictionary *crash = _crashes[at.row];
@@ -731,9 +732,9 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     _close.hidden = NO;
     _result.image = nil;
     [_spinner startAnimating];
-    [_close setTitle:@"Cancel" forState:UIControlStateNormal];
+    [_close setTitle:EL(@"cancel") forState:UIControlStateNormal];
     _status.textColor = UIColor.secondaryLabelColor;
-    _status.text = @"Starting…";
+    _status.text = EL(@"starting");
     _downloader = [DecryptDayDownloader new];
     __weak typeof(self) weakSelf = self;
     [_downloader downloadApp:appID inHost:self.view.window progress:^(NSString *message) {
@@ -773,7 +774,7 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     _result.tintColor = failed ? UIColor.systemRedColor : UIColor.systemGreenColor;
     _status.textColor = UIColor.labelColor;
     _status.text = status;
-    if (!failed) [_close setTitle:@"Done" forState:UIControlStateNormal];
+    if (!failed) [_close setTitle:EL(@"done") forState:UIControlStateNormal];
 }
 - (void)closeTapped {
     [_downloader cancel];
@@ -816,7 +817,7 @@ static NSString *const kClear = @"logs";    // a request without an app
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = _troubleshooting ? @"Troubleshooting" : @"Encore Lite";
+    self.navigationItem.title = _troubleshooting ? EL(@"troubleshooting") : @"Encore Lite";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     _switch = [UISwitch new];
     [_switch addTarget:self action:@selector(switched) forControlEvents:UIControlEventValueChanged];
@@ -828,7 +829,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     UIImageView *mark = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"mark"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
     mark.tintColor = UIColor.labelColor; mark.contentMode = UIViewContentModeScaleAspectFit;
     UILabel *version = [UILabel new];
-    version.text = [@"Version " stringByAppendingString:packageVersion()];
+    version.text = [NSString stringWithFormat:EL(@"version"), packageVersion()];
     version.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]; version.textColor = UIColor.secondaryLabelColor;
     version.textAlignment = NSTextAlignmentCenter;
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 124)];
@@ -855,24 +856,24 @@ static NSString *const kClear = @"logs";    // a request without an app
     BOOL changed = !(apps == _apps || [apps isEqual:_apps]) || !(working == _working || [working isEqual:_working]);
     NSString *error = settle(_asked);
     if (error) changed = YES;
-    if (error.length) [self tell:@"That did not work" because:error];
+    if (error.length) [self tell:EL(@"error.operation") because:error];
     _apps = apps; _working = working;
     if (changed) [self.tableView reloadData];
 }
 - (void)tell:(NSString *)title because:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"ok") style:UIAlertActionStyleDefault handler:nil]];
     UIViewController *top = self.tabBarController ?: self;          // the other tab may be in front
     [(top.presentedViewController ?: top) presentViewController:alert animated:YES completion:nil];
 }
 - (void)switched {
     NSString *error = setSwitch(kOffFile, _switch.on);
-    if (error) { [_switch setOn:reportsNewer() animated:YES]; [self tell:@"Could not change this" because:error]; }
+    if (error) { [_switch setOn:reportsNewer() animated:YES]; [self tell:EL(@"error.setting") because:error]; }
     [self.tableView reloadData];
 }
 - (void)switchedDecryptDay {
     NSString *error = setSwitch(kDecryptDayOn, !_decryptDay.on);
-    if (error) { [_decryptDay setOn:decryptDayOn() animated:YES]; [self tell:@"Could not change this" because:error]; }
+    if (error) { [_decryptDay setOn:decryptDayOn() animated:YES]; [self tell:EL(@"error.setting") because:error]; }
     [self.tableView reloadData];
 }
 // From the App Store's GET* button (openURL below).
@@ -892,7 +893,7 @@ static NSString *const kClear = @"logs";    // a request without an app
 }
 - (void)switchedUpdates {
     NSString *error = setSwitch(manualFile(), _updates.on);
-    if (error) { [_updates setOn:updatesByItself() animated:YES]; [self tell:@"Could not change this" because:error]; }
+    if (error) { [_updates setOn:updatesByItself() animated:YES]; [self tell:EL(@"error.setting") because:error]; }
     [self.tableView reloadData];
 }
 
@@ -900,36 +901,43 @@ static NSString *const kClear = @"logs";    // a request without an app
 - (NSString *)describe:(NSDictionary *)app color:(UIColor **)color {
     NSString *identifier = app[@"id"], *state = text(app[@"state"]);
     *color = UIColor.secondaryLabelColor;
-    if ([_working[@"id"] isEqual:identifier]) return [text(_working[@"step"]) stringByAppendingString:@"…"];
-    if (_asked[identifier]) return _working ? @"Waiting for another app…" : _asked[identifier].timeIntervalSinceNow > -30 ? @"Starting…" : @"Waiting for encore-patch…";
-    if ([state isEqual:@"patched"]) { *color = UIColor.systemGreenColor; return @"Patched"; }
+    if ([_working[@"id"] isEqual:identifier]) {
+        NSString *step = text(_working[@"step"]);
+        if ([step isEqual:@"Updating"]) return EL(@"step.updating");
+        if ([step isEqual:@"Patching"]) return EL(@"step.patching");
+        if ([step isEqual:@"Decrypting"]) return EL(@"step.decrypting");
+        if ([step isEqual:@"Restoring"]) return EL(@"step.restoring");
+        return [step stringByAppendingString:@"…"];
+    }
+    if (_asked[identifier]) return _working ? EL(@"status.busy") : _asked[identifier].timeIntervalSinceNow > -30 ? EL(@"starting") : EL(@"status.service");
+    if ([state isEqual:@"patched"]) { *color = UIColor.systemGreenColor; return EL(@"status.patched"); }
     if ([state isEqual:@"outdated"]) {
         const BOOL failed = app[@"reason"] != nil;
         *color = failed ? UIColor.systemRedColor : UIColor.systemOrangeColor;
-        return failed ? @"Patched, update failed" : _updates.on ? @"Patched, update waiting" : @"Patched, update available";
+        return failed ? EL(@"status.updateFailed") : _updates.on ? EL(@"status.updateWaiting") : EL(@"status.updateAvailable");
     }
-    if ([state isEqual:@"failed"]) { *color = UIColor.systemRedColor; return [@"Failed: " stringByAppendingString:text(app[@"reason"])]; }
-    if ([state isEqual:@"changed"]) { *color = UIColor.systemOrangeColor; return @"Changed by something else"; }
-    return @{@"waiting": @"Waiting to be patched", @"restored": @"App Store version, left alone", @"elsewhere": @"Patched by something else",
-             @"unsupported": [NSString stringWithFormat:@"Needs iOS %@, cannot run", text(app[@"minimum"])]}[state] ?: @"Cannot be read";
+    if ([state isEqual:@"failed"]) { *color = UIColor.systemRedColor; return [NSString stringWithFormat:EL(@"status.failed"), ELReason(text(app[@"reason"]))]; }
+    if ([state isEqual:@"changed"]) { *color = UIColor.systemOrangeColor; return EL(@"status.changed"); }
+    return @{@"waiting": EL(@"status.waiting"), @"restored": EL(@"status.restored"), @"elsewhere": EL(@"status.elsewhere"),
+             @"unsupported": [NSString stringWithFormat:EL(@"status.unsupported"), text(app[@"minimum"])]}[state] ?: EL(@"status.unreadable");
 }
 // The home tab has the sections before SectionFiles, the other one the rest.
 - (NSInteger)kind:(NSInteger)section { return _troubleshooting ? SectionFiles + section : section; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _troubleshooting ? SectionCount - SectionFiles : SectionFiles; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionDecryptDay ? hasDecryptDay() : section == SectionUpdates ? (_updates.on ? 1 : 2) : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 4 : 1; }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionApps ? @"Apps for a newer iOS" : section == SectionFiles ? @"Files" : section == SectionLogs ? @"Logs" : nil; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionApps ? EL(@"apps") : section == SectionFiles ? EL(@"files") : section == SectionLogs ? EL(@"logs") : nil; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)index {
     const NSInteger section = [self kind:index];
-    if (section == SectionLogs) return @"The exported zip has Encore's logs, the installs iOS refused, and the crash reports of the last week that concern it.";
+    if (section == SectionLogs) return EL(@"logs.hint");
     if (section == SectionFiles) return nil;
-    if (section == SectionApps) return _apps.count ? @"Tap an app to patch it or to put its App Store files back." : nil;
+    if (section == SectionApps) return _apps.count ? EL(@"apps.hint") : nil;
     if (section == SectionDecryptDay) return !hasDecryptDay() ? nil : _decryptDay.on
-        ? @"Apps that need a newer iOS show GET* in the App Store, which installs a decrypted copy from decrypt.day instead of Apple's. This works with App Store compatibility off."
-        : @"Downloads go through the App Store. Turn this on to get apps that need a newer iOS from decrypt.day.";
-    if (section == SectionUpdates) return _updates.on ? @"When a new version of Encore Lite patches differently, it updates all patched apps by itself, one after the other."
-        : @"After an update of Encore Lite, patched apps keep their older patch until you choose Update All Patches, or tap one and choose Update Patch. Newly installed apps are still patched by themselves.";
-    return _switch.on ? @"The App Store sees iOS 18.7, so it offers apps that need iOS 17 or 18. Turn this off to keep apps from updating to versions that have to be patched."
-        : [NSString stringWithFormat:@"The App Store sees iOS %@. Apps that need a newer one cannot be downloaded or updated.", UIDevice.currentDevice.systemVersion];
+        ? EL(@"store.downloads.on")
+        : EL(@"store.downloads.off");
+    if (section == SectionUpdates) return _updates.on ? EL(@"updates.on")
+        : EL(@"updates.off");
+    return _switch.on ? EL(@"store.enabled")
+        : [NSString stringWithFormat:EL(@"store.disabled"), UIDevice.currentDevice.systemVersion];
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)at {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -937,43 +945,43 @@ static NSString *const kClear = @"logs";    // a request without an app
     const NSInteger kind = [self kind:at.section];
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
     if (kind == SectionSwitch) {
-        content.text = @"App Store compatibility";
+        content.text = EL(@"store.compatibility");
         cell.accessoryView = _switch;
     } else if (kind == SectionDecryptDay) {
-        content.text = @"decrypt.day downloads";
+        content.text = EL(@"store.downloads");
         cell.accessoryView = _decryptDay;
     } else if (kind == SectionUpdates && at.row == 1) {
         const NSUInteger count = [self updatable].count;
-        content.text = count ? [NSString stringWithFormat:@"Update All Patches (%lu)", (unsigned long)count] : @"Update All Patches";
+        content.text = count ? [NSString stringWithFormat:EL(@"updates.all.count"), (unsigned long)count] : EL(@"updates.all");
         content.textProperties.color = count ? self.view.tintColor : UIColor.secondaryLabelColor;
         if (count) cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionUpdates) {
-        content.text = @"Update patches automatically";
+        content.text = EL(@"updates");
         cell.accessoryView = _updates;
     } else if (kind == SectionFiles) {
         unsigned long long all = 0; for (NSDictionary *app in _apps) all += [app[@"kept"] unsignedLongLongValue];
         content = [UIListContentConfiguration valueCellConfiguration];
-        content.text = @"Stored Files"; content.secondaryText = all ? sizeText(all) : nil;
+        content.text = EL(@"files.stored"); content.secondaryText = all ? sizeText(all) : nil;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionLogs && at.row == 0) {
-        content.text = @"Live Log";
+        content.text = EL(@"logs.live");
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionLogs && at.row == 1) {
-        content.text = @"Recent Crashes";
+        content.text = EL(@"crashes");
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionLogs && at.row == 3) {
-        content.text = _asked[kClear] ? @"Clearing…" : @"Clear Logs…";
+        content.text = _asked[kClear] ? EL(@"logs.clearing") : EL(@"logs.clear");
         content.textProperties.color = _asked[kClear] ? UIColor.secondaryLabelColor : UIColor.systemRedColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionLogs) {
-        content.text = _exporting ? @"Collecting…" : @"Export Logs…";
+        content.text = _exporting ? EL(@"logs.collecting") : EL(@"logs.export");
         content.textProperties.color = _exporting ? UIColor.secondaryLabelColor : self.view.tintColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (!_apps.count) {
-        content.text = _apps ? @"No such app is installed" : @"Looking for apps…";
+        content.text = _apps ? EL(@"apps.empty") : EL(@"apps.searching");
         content.textProperties.color = UIColor.secondaryLabelColor;
     } else {
         NSDictionary *app = _apps[at.row]; NSString *identifier = app[@"id"]; UIColor *color;
@@ -1017,12 +1025,12 @@ static NSString *const kClear = @"logs";    // a request without an app
 }
 - (void)confirmUpdatingAll {
     const NSUInteger count = [self updatable].count;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Update all patches?"
-        message:count == 1 ? @"1 app is updated. It closes while it is updated."
-            : [NSString stringWithFormat:@"%lu apps are updated one after the other. Each one closes while it is updated.", (unsigned long)count]
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:EL(@"updates.all.title")
+        message:count == 1 ? EL(@"updates.all.one")
+            : [NSString stringWithFormat:EL(@"updates.all.many"), (unsigned long)count]
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Update All" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self updateAll]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"updates.all.confirm") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self updateAll]; }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 // encore-patch takes the requests one after the other.
@@ -1030,7 +1038,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     for (NSString *identifier in [self updatable]) {
         NSDate *now = NSDate.date;
         NSString *error = ask(identifier, @"adapt");
-        if (error) { [self tell:@"Could not ask encore-patch" because:error]; break; }
+        if (error) { [self tell:EL(@"error.request") because:error]; break; }
         _asked[identifier] = now;
     }
     [self.tableView reloadData];
@@ -1039,50 +1047,50 @@ static NSString *const kClear = @"logs";    // a request without an app
 - (void)choose:(NSDictionary *)app from:(UIView *)cell {
     NSString *identifier = app[@"id"], *state = text(app[@"state"]); UIColor *color;
     if ([_working[@"id"] isEqual:identifier] || _asked[identifier]) return;
-    NSMutableString *message = [NSMutableString stringWithFormat:@"Version %@, needs iOS %@\n%@", text(app[@"version"]), text(app[@"minimum"]), [self describe:app color:&color]];
+    NSMutableString *message = [NSMutableString stringWithFormat:EL(@"apps.version"), text(app[@"version"]), text(app[@"minimum"]), [self describe:app color:&color]];
     if ([app[@"date"] isKindOfClass:NSDate.class])
-        [message appendFormat:@"\nLast patched %@", [NSDateFormatter localizedStringFromDate:app[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle]];
+        [message appendFormat:EL(@"apps.lastPatch"), [NSDateFormatter localizedStringFromDate:app[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle]];
     if ([state isEqual:@"outdated"]) {
-        if (app[@"reason"]) [message appendFormat:@"\n%@", text(app[@"reason"])];
-        [message appendString:@"\nIt keeps the older patch until it is updated."];
+        if (app[@"reason"]) [message appendFormat:@"\n%@", ELReason(text(app[@"reason"]))];
+        [message appendString:EL(@"apps.oldPatch")];
     }
-    if (app[@"reason"] && [app[@"tries"] intValue] < 3 && (_updates.on || [state isEqual:@"failed"])) [message appendString:@"\nIt will be tried again by itself."];
+    if (app[@"reason"] && [app[@"tries"] intValue] < 3 && (_updates.on || [state isEqual:@"failed"])) [message appendString:EL(@"apps.retry")];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:app[@"name"] message:message preferredStyle:UIAlertControllerStyleActionSheet];
     if ([@[@"waiting", @"restored", @"failed"] containsObject:state])
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Patch" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"adapt"]; }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:EL(@"apps.patch") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"adapt"]; }]];
     if ([state isEqual:@"patched"] && [app[@"libraries"] boolValue])         // not on rootful: all apps share the package's
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Reinstall Libraries" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"libraries"]; }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:EL(@"apps.libraries") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"libraries"]; }]];
     if ([state isEqual:@"outdated"])
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Update Patch" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"adapt"]; }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:EL(@"apps.update") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"adapt"]; }]];
     if ([app[@"restorable"] boolValue])
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Restore App Store Version" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmRestoring:app]; }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:EL(@"apps.restore") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmRestoring:app]; }]];
     // For an app that runs without Encore Lite: nothing to put back, only not to patch it.
     if ([@[@"waiting", @"failed"] containsObject:state])
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Don’t Patch This App" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"leave"]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [sheet addAction:[UIAlertAction actionWithTitle:EL(@"apps.skip") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"leave"]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = cell; sheet.popoverPresentationController.sourceRect = cell.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)confirmRestoring:(NSDictionary *)app {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Restore %@?", app[@"name"]]
-        message:@"The app closes and gets its App Store files back. Unless it works on this iOS by itself, it will not open until you patch it again. Its data stays." preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Restore" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:app[@"id"] to:@"leave"]; }]];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:EL(@"restore.title"), app[@"name"]]
+        message:EL(@"restore.warning") preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"restore") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:app[@"id"] to:@"leave"]; }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)ask:(NSString *)identifier to:(NSString *)action {
     NSDate *now = NSDate.date;
     NSString *error = ask(identifier, action);
-    if (error) { [self tell:@"Could not ask encore-patch" because:error]; return; }
+    if (error) { [self tell:EL(@"error.request") because:error]; return; }
     _asked[identifier] = now;
     [self.tableView reloadData];
 }
 - (void)confirmClearing {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Clear the logs?"
-        message:[@"This cannot be undone. To report a problem, export them first. Crash reports, patched apps and stored files stay." stringByAppendingString:_working ? @"\n\nAn app is being patched: the logs are cleared when that ends." : @""]
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:EL(@"logs.clear.title")
+        message:[EL(@"logs.clear.warning") stringByAppendingString:_working ? EL(@"logs.clear.wait") : @""]
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:kClear to:@"clear-logs"]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"logs.clear.confirm") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:kClear to:@"clear-logs"]; }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)exportFrom:(UIView *)cell {
@@ -1091,7 +1099,7 @@ static NSString *const kClear = @"logs";    // a request without an app
         NSURL *url = exportLogs();
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_exporting = NO; [self.tableView reloadData];
-            if (!url) { [self tell:@"Could not write the zip" because:nil]; return; }
+            if (!url) { [self tell:EL(@"logs.export.error") because:nil]; return; }
             UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
             share.popoverPresentationController.sourceView = self.view;
             share.popoverPresentationController.sourceRect = [self.view convertRect:cell.bounds fromView:cell];
@@ -1113,8 +1121,8 @@ static NSString *const kClear = @"logs";    // a request without an app
     EncoreController *home = [EncoreController new], *help = [EncoreController new]; help.troubleshooting = YES;
     UINavigationController *first = [[UINavigationController alloc] initWithRootViewController:home];
     UINavigationController *second = [[UINavigationController alloc] initWithRootViewController:help];
-    first.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Home" image:[UIImage systemImageNamed:@"house"] tag:0];
-    second.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Troubleshooting" image:[UIImage systemImageNamed:@"wrench.and.screwdriver"] tag:1];
+    first.tabBarItem = [[UITabBarItem alloc] initWithTitle:EL(@"home") image:[UIImage systemImageNamed:@"house"] tag:0];
+    second.tabBarItem = [[UITabBarItem alloc] initWithTitle:EL(@"troubleshooting") image:[UIImage systemImageNamed:@"wrench.and.screwdriver"] tag:1];
     UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = @[first, second];
     self.window.rootViewController = tabs;
     [self.window makeKeyAndVisible];
