@@ -7,6 +7,7 @@
 //   Live Log                  what encore-patch and its decryption helper write, as they write it
 //   Stored Files              the App Store files that encore-patch keeps to restore an app, and its temporary folders
 //   Clear Logs                empties those logs
+//   Recent Crashes            what ended the listed apps, from the crash reports
 //   Export Logs               one zip of Encore's logs and the crash reports that concern it
 //
 // It runs as mobile and changes no app itself. encore-patch says what there is in files (report in patcher/main.mm) and does what this
@@ -167,21 +168,98 @@ static void put32(NSMutableData *d, uint32_t v) { [d appendBytes:&v length:4]; }
 
 // ---- logs -------------------------------------------------------------------
 
-// Crash reports of the listed apps and their extensions, and of what Encore is part of. Not those of other apps: the zip gets shared.
-static BOOL concerns(NSData *report, NSArray<NSDictionary *> *apps) {
+// A crash report is a line of JSON about it, then JSON with the rest.
+static NSDictionary *reportHead(NSData *report) {
     const char *end = report.length ? memchr(report.bytes, '\n', report.length) : NULL;
-    if (!end) return NO;
+    if (!end) return nil;
     NSDictionary *head = [NSJSONSerialization JSONObjectWithData:[report subdataWithRange:NSMakeRange(0, (NSUInteger)(end - (const char *)report.bytes))] options:0 error:nil];
-    if (![head isKindOfClass:NSDictionary.class]) return NO;
-    NSString *identifier = text(head[@"bundleID"]), *name = text(head[@"app_name"]).length ? text(head[@"app_name"]) : text(head[@"name"]);
-    if ([@[@"encore-patch", @"decrypt", @"EncoreLite", @"SpringBoard", @"installd", @"appstored", @"AppStore"] containsObject:name]) return YES;
-    if ([text(head[@"bug_type"]) isEqual:@"298"]) return YES;        // memory was short: that also ends encore-patch
-    if (!apps) return identifier.length && ![identifier hasPrefix:@"com.apple."];      // encore-patch has not made its list: it may be the problem
+    return [head isKindOfClass:NSDictionary.class] ? head : nil;
+}
+static NSString *processOf(NSDictionary *head) { return text(head[@"app_name"]).length ? text(head[@"app_name"]) : text(head[@"name"]); }
+// The listed app the report is about, or one of whose extensions it is about.
+static NSDictionary *appOf(NSDictionary *head, NSArray<NSDictionary *> *apps) {
+    NSString *identifier = text(head[@"bundleID"]);
     for (NSDictionary *app in apps) {
         NSString *own = text(app[@"id"]);
-        if (own.length && ([identifier isEqual:own] || [identifier hasPrefix:[own stringByAppendingString:@"."]])) return YES;
+        if (own.length && ([identifier isEqual:own] || [identifier hasPrefix:[own stringByAppendingString:@"."]])) return app;
     }
-    return NO;
+    return nil;
+}
+// Crash reports of the listed apps and their extensions, and of what Encore is part of. Not those of other apps: the zip gets shared.
+static BOOL concerns(NSData *report, NSArray<NSDictionary *> *apps) {
+    NSDictionary *head = reportHead(report);
+    if (!head) return NO;
+    if ([@[@"encore-patch", @"decrypt", @"EncoreLite", @"SpringBoard", @"installd", @"appstored", @"AppStore"] containsObject:processOf(head)]) return YES;
+    if ([text(head[@"bug_type"]) isEqual:@"298"]) return YES;        // memory was short: that also ends encore-patch
+    NSString *identifier = text(head[@"bundleID"]);
+    if (!apps) return identifier.length && ![identifier hasPrefix:@"com.apple."];      // encore-patch has not made its list: it may be the problem
+    return appOf(head, apps) != nil;
+}
+// The reports of the last week, the newest first.
+static NSArray<NSDictionary *> *recentReports(void) {
+    NSMutableArray<NSDictionary *> *reports = [NSMutableArray array]; NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSString *name in [fm contentsOfDirectoryAtPath:kCrashes error:nil]) {
+        if (![name.pathExtension isEqual:@"ips"]) continue;
+        // Reports of battery and disk use are no crashes and would take the place of some.
+        if ([name containsString:@"_resource-"] && ![name hasPrefix:@"decrypt."] && ![name hasPrefix:@"encore-patch."]) continue;
+        NSString *path = [kCrashes stringByAppendingPathComponent:name];
+        NSDate *date = [fm attributesOfItemAtPath:path error:nil].fileModificationDate;
+        if (date.timeIntervalSinceNow > -7 * 86400 && date) [reports addObject:@{@"path": path, @"date": date}];
+    }
+    [reports sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date" ascending:NO]]];
+    return reports;
+}
+
+// ---- crashes ----------------------------------------------------------------
+
+static NSDictionary *dictionary(id value) { return [value isKindOfClass:NSDictionary.class] ? value : @{}; }
+static NSArray *list(id value) { return [value isKindOfClass:NSArray.class] ? value : @[]; }
+static id entry(NSArray *array, id index) {
+    return [index isKindOfClass:NSNumber.class] && [index unsignedIntegerValue] < array.count ? array[[index unsignedIntegerValue]] : nil;
+}
+// What ended the process, in a line or two, and then where: the frames of the thread that did.
+static NSString *causeOf(NSData *report, NSString **frames) {
+    const char *end = report.length ? memchr(report.bytes, '\n', report.length) : NULL;
+    NSDictionary *body = end ? dictionary([NSJSONSerialization JSONObjectWithData:[report subdataWithRange:NSMakeRange((NSUInteger)(end - (const char *)report.bytes) + 1,
+                                        report.length - (NSUInteger)(end - (const char *)report.bytes) - 1)] options:0 error:nil]) : @{};
+    NSArray *images = list(body[@"usedImages"]);
+    NSArray *stack = list(body[@"lastExceptionBacktrace"]);          // where an Objective-C exception was thrown
+    if (!stack.count) stack = list(dictionary(entry(list(body[@"threads"]), body[@"faultingThread"]))[@"frames"]);
+    NSMutableString *lines = [NSMutableString string]; NSUInteger number = 0;
+    for (id each in stack) {
+        NSDictionary *frame = dictionary(each), *image = dictionary(entry(images, frame[@"imageIndex"]));
+        NSString *symbol = text(frame[@"symbol"]);
+        [lines appendFormat:@"%2lu  %@  %@\n", (unsigned long)number, text(image[@"name"]).length ? text(image[@"name"]) : @"???",
+            symbol.length ? symbol : [NSString stringWithFormat:@"+%#llx", [frame[@"imageOffset"] unsignedLongLongValue]]];
+        if (++number == 20) break;
+    }
+    if (frames) *frames = lines;
+    // Something dyld missed, then what a library said as it gave up, then the kind of fault.
+    NSDictionary *termination = dictionary(body[@"termination"]), *exception = dictionary(body[@"exception"]);
+    if ([text(termination[@"namespace"]) isEqual:@"DYLD"]) {
+        NSArray *reasons = list(termination[@"reasons"]).count ? list(termination[@"reasons"]) : list(termination[@"details"]);
+        NSString *first = text(reasons.firstObject);
+        return first.length ? [NSString stringWithFormat:@"%@: %@", text(termination[@"indicator"]), first] : text(termination[@"indicator"]);
+    }
+    for (id said in dictionary(body[@"asi"]).allValues) {
+        NSString *first = text(list(said).firstObject);
+        if (first.length && ![first hasPrefix:@"abort() called"]) return first;
+    }
+    NSString *type = text(exception[@"type"]), *signal = text(exception[@"signal"]);
+    if (type.length) return signal.length ? [NSString stringWithFormat:@"%@ (%@)", type, signal] : type;
+    return text(termination[@"indicator"]).length ? text(termination[@"indicator"]) : @"Unknown reason";
+}
+// Those of the listed apps: app, process, date, path and cause.
+static NSArray<NSDictionary *> *crashes(NSArray<NSDictionary *> *apps) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *report in recentReports()) @autoreleasepool {
+        NSData *data = [NSData dataWithContentsOfFile:report[@"path"] options:NSDataReadingMappedIfSafe error:nil];
+        NSDictionary *head = data ? reportHead(data) : nil, *app = head ? appOf(head, apps) : nil;
+        if (!app || ![text(head[@"bug_type"]) isEqual:@"309"]) continue;       // 309: a crash
+        [out addObject:@{@"name": text(app[@"name"]), @"process": processOf(head), @"date": report[@"date"], @"path": report[@"path"], @"cause": causeOf(data, NULL)}];
+        if (out.count == 50) break;
+    }
+    return out;
 }
 // What the system's installer said about installs that failed: such an app never gets to encore-patch, so its logs do not name it.
 static NSString *const kInstaller = @"/private/var/installd/Library/Logs/MobileInstallation";
@@ -198,6 +276,9 @@ static NSData *failedInstalls(void) {
     if (failed.count > 100) [failed removeObjectsInRange:NSMakeRange(0, failed.count - 100)];
     return failed.count ? [[failed componentsJoinedByString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding] : nil;
 }
+
+// ---- logs, exported ---------------------------------------------------------
+
 static NSString *const kZip = @"EncoreLite-logs-";
 static void removeZips(void) {
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:NSTemporaryDirectory() error:nil])
@@ -225,16 +306,7 @@ static NSURL *exportLogs(void) {
         if (record) [zip add:[NSString stringWithFormat:@"state/apps/%@.plist", identifier] data:record];
     }
     // The newest 40 of the last week.
-    NSMutableArray<NSDictionary *> *reports = [NSMutableArray array]; NSFileManager *fm = NSFileManager.defaultManager;
-    for (NSString *name in [fm contentsOfDirectoryAtPath:kCrashes error:nil]) {
-        if (![name.pathExtension isEqual:@"ips"]) continue;
-        // Reports of battery and disk use are no crashes and would take the place of some.
-        if ([name containsString:@"_resource-"] && ![name hasPrefix:@"decrypt."] && ![name hasPrefix:@"encore-patch."]) continue;
-        NSString *path = [kCrashes stringByAppendingPathComponent:name];
-        NSDate *date = [fm attributesOfItemAtPath:path error:nil].fileModificationDate;
-        if (date.timeIntervalSinceNow > -7 * 86400 && date) [reports addObject:@{@"path": path, @"date": date}];
-    }
-    [reports sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date" ascending:NO]]];
+    NSArray<NSDictionary *> *reports = recentReports();
     int count = 0;
     for (NSDictionary *report in reports) @autoreleasepool {
         if (count == 40) break;
@@ -290,12 +362,17 @@ static NSURL *exportLogs(void) {
 }
 @end
 
-// The helper writes `@evt event=... level=... msg="..." key=value`.
+// The helper writes `[HH:MM:SS] @evt event=... level=... msg="..." key=value`.
 static NSString *readable(NSString *line) {
-    if (![line hasPrefix:@"@evt "]) return [@"    " stringByAppendingString:line];
+    NSString *stamp = @"";
+    if ([line hasPrefix:@"["] && [line rangeOfString:@"] @evt "].location == 9) {
+        stamp = [line substringToIndex:11]; line = [line substringFromIndex:11];
+    }
+    NSString *indent = [stamp stringByAppendingString:@"    "];
+    if (![line hasPrefix:@"@evt "]) return [indent stringByAppendingString:line];
     NSRange message = [line rangeOfString:@" msg=\""];
-    if (message.location == NSNotFound) return [@"    " stringByAppendingString:[line substringFromIndex:5]];
-    NSString *rest = [line substringFromIndex:NSMaxRange(message)]; NSMutableString *out = [NSMutableString stringWithString:@"    "];
+    if (message.location == NSNotFound) return [indent stringByAppendingString:[line substringFromIndex:5]];
+    NSString *rest = [line substringFromIndex:NSMaxRange(message)]; NSMutableString *out = [NSMutableString stringWithString:indent];
     NSUInteger i = 0;
     for (; i < rest.length && [rest characterAtIndex:i] != '"'; i++) {
         if ([rest characterAtIndex:i] == '\\' && i + 1 < rest.length) i++;
@@ -526,6 +603,82 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
 @end
 
 // ---- decrypt.day download screen --------------------------------------------
+// One report: what it says in short, then all of it.
+@interface CrashReport : UIViewController
+@property (nonatomic, copy) NSDictionary *crash;
+@end
+@implementation CrashReport
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.title = self.crash[@"name"];
+    UITextView *view = [UITextView new];
+    view.editable = NO; view.alwaysBounceVertical = YES; view.textContainerInset = UIEdgeInsetsMake(12, 8, 12, 8);
+    view.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    NSData *data = [NSData dataWithContentsOfFile:self.crash[@"path"]]; NSString *frames = @"";
+    NSString *cause = data ? causeOf(data, &frames) : self.crash[@"cause"];
+    NSString *all = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    view.text = [NSString stringWithFormat:@"%@\n%@\n\n%@\n\n%@\n---- full report ----\n%@", self.crash[@"process"],
+        [NSDateFormatter localizedStringFromDate:self.crash[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle],
+        cause, frames, all ?: @"The report is gone."];
+    self.view = view;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(share)];
+}
+- (void)share {
+    // A copy: what the report is handed to cannot open it where it is.
+    NSString *copy = [NSTemporaryDirectory() stringByAppendingPathComponent:[self.crash[@"path"] lastPathComponent]];
+    unlink(copy.fileSystemRepresentation);
+    if (![NSFileManager.defaultManager copyItemAtPath:self.crash[@"path"] toPath:copy error:nil]) return;
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:copy]] applicationActivities:nil];
+    share.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
+    share.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *error) {
+        if (completed || !type) unlink(copy.fileSystemRepresentation);
+    };
+    [self presentViewController:share animated:YES completion:nil];
+}
+@end
+
+@interface CrashController : UITableViewController
+@end
+@implementation CrashController {
+    NSArray<NSDictionary *> *_crashes;           // nil while they are read
+}
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Recent Crashes"; }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *found = crashes(appList());
+        dispatch_async(dispatch_get_main_queue(), ^{ self->_crashes = found; [self.tableView reloadData]; });
+    });
+}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)_crashes.count, 1); }
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    return @"Crashes of the last week, of apps for a newer iOS and their extensions. An app that iOS ends to free memory leaves no report.";
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)at {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
+    if (!_crashes.count) {
+        content.text = _crashes ? @"No crashes" : @"Reading reports…"; content.textProperties.color = UIColor.secondaryLabelColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else {
+        NSDictionary *crash = _crashes[at.row];
+        content.text = crash[@"name"];
+        content.secondaryText = [NSString stringWithFormat:@"%@\n%@",
+            [NSDateFormatter localizedStringFromDate:crash[@"date"] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle], crash[@"cause"]];
+        content.secondaryTextProperties.color = UIColor.secondaryLabelColor; content.secondaryTextProperties.numberOfLines = 3;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    }
+    cell.contentConfiguration = content;
+    return cell;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)at {
+    [table deselectRowAtIndexPath:at animated:YES];
+    if (!_crashes.count) return;
+    CrashReport *page = [CrashReport new]; page.crash = _crashes[at.row];
+    [self.navigationController pushViewController:page animated:YES];
+}
+@end
+
 @interface DownloadVC : UIViewController
 - (void)start:(NSString *)appID name:(NSString *)name;       // `name`: what the App Store calls the app
 @end
@@ -763,7 +916,7 @@ static NSString *const kClear = @"logs";    // a request without an app
 // The home tab has the sections before SectionFiles, the other one the rest.
 - (NSInteger)kind:(NSInteger)section { return _troubleshooting ? SectionFiles + section : section; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _troubleshooting ? SectionCount - SectionFiles : SectionFiles; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionDecryptDay ? hasDecryptDay() : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 3 : 1; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionDecryptDay ? hasDecryptDay() : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 4 : 1; }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionApps ? @"Apps for a newer iOS" : section == SectionFiles ? @"Files" : section == SectionLogs ? @"Logs" : nil; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)index {
     const NSInteger section = [self kind:index];
@@ -802,7 +955,11 @@ static NSString *const kClear = @"logs";    // a request without an app
         content.text = @"Live Log";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else if (kind == SectionLogs && at.row == 2) {
+    } else if (kind == SectionLogs && at.row == 1) {
+        content.text = @"Recent Crashes";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (kind == SectionLogs && at.row == 3) {
         content.text = _asked[kClear] ? @"Clearing…" : @"Clear Logs…";
         content.textProperties.color = _asked[kClear] ? UIColor.secondaryLabelColor : UIColor.systemRedColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -837,8 +994,9 @@ static NSString *const kClear = @"logs";    // a request without an app
     const NSInteger kind = [self kind:at.section];
     if (kind == SectionLogs && at.row == 0) [self.navigationController pushViewController:[LogController new] animated:YES];
     if (kind == SectionFiles) [self.navigationController pushViewController:[StoredController new] animated:YES];
-    if (kind == SectionLogs && at.row == 1 && !_exporting) [self exportFrom:cell];
-    if (kind == SectionLogs && at.row == 2 && !_asked[kClear]) [self confirmClearing];
+    if (kind == SectionLogs && at.row == 1) [self.navigationController pushViewController:[CrashController new] animated:YES];
+    if (kind == SectionLogs && at.row == 2 && !_exporting) [self exportFrom:cell];
+    if (kind == SectionLogs && at.row == 3 && !_asked[kClear]) [self confirmClearing];
     if (kind == SectionApps && _apps.count) [self choose:_apps[at.row] from:cell];
 }
 

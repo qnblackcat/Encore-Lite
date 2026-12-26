@@ -106,7 +106,9 @@ static bool sAuto = false;
 static void say(NSString *format, ...) {
     va_list args; va_start(args, format);
     NSString *s = [[NSString alloc] initWithFormat:format arguments:args]; va_end(args);
-    printf("%s\n", s.UTF8String); fflush(stdout);
+    time_t now = time(nullptr); struct tm at; char stamp[16];
+    localtime_r(&now, &at); strftime(stamp, sizeof stamp, "[%H:%M:%S] ", &at);
+    printf("%s%s\n", stamp, s.UTF8String); fflush(stdout);
 }
 
 // ---------------------------------------------------------------------------------------------------- files
@@ -1396,7 +1398,7 @@ int main(int argc, char **argv) {
                 for (auto &a : installedApps()) {
                     if (a.major < 17) continue;
                     Condition c = conditionOf(a);
-                    say(@"%-28s %-38s iOS %-6s %s", a.name.UTF8String, a.identifier.UTF8String, a.minimum.UTF8String,
+                    printf("%-28s %-38s iOS %-6s %s\n", a.name.UTF8String, a.identifier.UTF8String, a.minimum.UTF8String,
                         a.major >= 26 ? "cannot run" : c == Store ? "not patched" : c == Patched ? (recordOf(a.identifier) ? "patched" : "patched elsewhere") : "changed by something else");
                 }
                 return 0;

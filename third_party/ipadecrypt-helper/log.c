@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static int   g_verbose = 0;
 static FILE *g_stream  = NULL; // lazily initialised to stdout
@@ -139,7 +140,13 @@ void emit(log_level_t level, const char *event_name, const attrs_t *a,
 
     FILE *out = stream();
 
-    fprintf(out, "@evt event=%s level=%s", event_name, level_name(level));
+    time_t now = time(NULL);
+    struct tm at;
+    char stamp[16];
+    localtime_r(&now, &at);
+    strftime(stamp, sizeof(stamp), "[%H:%M:%S] ", &at);
+
+    fprintf(out, "%s@evt event=%s level=%s", stamp, event_name, level_name(level));
 
     if (human_fmt) {
         char buf[1024];
