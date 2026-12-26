@@ -244,7 +244,7 @@ def compile_objects(work, modern=False):
            'storekit.o', '_StoreKit_SwiftUI', extra=checks_off + overlay_off)
         for name, abi in (('Dispatch', 'Dispatch'), ('CoreML', 'CoreML'), ('VisionKit', 'VisionKit'), ('CoreTransferable', 'CoreTransferable'), ('Codable', 'Swift'),
                           ('WebKitProxies', 'WebKit'), ('Accessibility', 'Accessibility'), ('PassKitLater', 'PassKit'), ('ToolPicker', 'PencilKit'),
-                          ('FileTypes', 'UniformTypeIdentifiers'), ('ShazamKit', 'ShazamKit'), ('Contacts', 'Contacts')):
+                          ('FileTypes', 'UniformTypeIdentifiers'), ('ShazamKit', 'ShazamKit'), ('Contacts', 'Contacts'), ('HealthAccess', 'HealthKitUI')):
             sw('Encore' + name, ['small/%s.swift' % name], 'small-%s.o' % name, abi, extra=checks_off + noauto + overlay_off)
         sw('EncoreDirections', ['small/Directions.swift'], 'small-Directions.o', 'SwiftUI', desk)
         c('small/ToolPicker.m')
@@ -336,7 +336,7 @@ def compile_objects(work, modern=False):
     c('frameworks/AppIntentsResolvers.s')
     if not modern:      # EncoreModern16 links the fuller type-name lookup (swiftrt/proto/lookup.cpp)
         c('frameworks/AppIntentsLookup.c')
-        for framework in ('MapKit', '_MapKit_SwiftUI', 'Charts', 'AuthenticationServices', 'Accelerate', '_PhotosUI_SwiftUI', 'libswiftCoreML.dylib'):
+        for framework in ('MapKit', '_MapKit_SwiftUI', 'Charts', 'AuthenticationServices', 'Accelerate', '_PhotosUI_SwiftUI', 'HealthKit', 'libswiftCoreML.dylib'):
             stub = work / (framework + '.tbd')
             text = (ROOT / 'build/sdk131/ios16_tbds' / (framework + '.tbd')).read_text()
             if not text.startswith('---'):      # an overlay: only a list of names

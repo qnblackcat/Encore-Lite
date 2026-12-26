@@ -605,6 +605,10 @@ Found for 0.4.13:
   It only looks names up, so it hooks nothing now.
 - `popoverCore` has to return iOS 16's own popover (`missing/swiftui/Popover.c` says why), and shaders of newer compilers have attributes with a
   type. Both and the functions in `shims/newer` come from joshrad-dev's work on Goodnotes (issue 28).
+- `healthDataAccessRequest` (HealthKitUI, iOS 17) was missing, its result type with it, and SwiftUI ended as it made the view (Bloomnote, issue 44).
+  Apple's is `@preconcurrency`, which leaves the `Yb` of `@Sendable` out of the name: compare new names with the SDK's `.tbd`.
+- 3x3 hangs in its Preferences (issue 45, not fixed): the list is laid out again without end. Neither the app nor `EncoreApps16` writes to the
+  graph meanwhile; all of it is in iOS 16's SwiftUI.
 - `CKSyncEngine` (iOS 17) never syncs here (`shims/newer/SyncEngine.swift`); Rex called it at address 0 (issue 40).
 - A weak reference to an object that is being deallocated gives nil instead of ending the app (`mobile/WeakReferences.c`, LINUX DO, issue 41).
 - A layout that asks for the data source while that is being set made ChatGPT run out of stack (`mobile/DataSourceInvalidation.m`).
