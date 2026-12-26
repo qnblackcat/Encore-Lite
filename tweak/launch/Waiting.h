@@ -10,7 +10,9 @@
 #define ENCORE_LAUNCH_MARKS @"/private/var/tmp/encore-decrypted"
 
 // Is the program as the App Store delivered it? encore-patch replaces it last, so this also tells when it has finished.
-static BOOL encoreEncrypted(NSString *program) {
+// `built`: the iOS it was built for, as 0x00MMmmpp, or 0.
+static BOOL encoreProgram(NSString *program, uint32_t *built) {
+    *built = 0;
     int fd = open(program.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return NO;
     uint32_t header[8] = {0}; NSMutableData *commands = nil;
@@ -19,15 +21,18 @@ static BOOL encoreEncrypted(NSString *program) {
         if (pread(fd, commands.mutableBytes, header[5], 32) != (ssize_t)header[5]) commands = nil;
     }
     close(fd);
-    const uint8_t *bytes = commands.bytes; size_t size = commands.length;
+    const uint8_t *bytes = commands.bytes; size_t size = commands.length; BOOL encrypted = NO;
     for (size_t at = 0, i = 0; i < header[4] && at + 24 <= size; i++) {
         uint32_t c[6]; memcpy(c, bytes + at, 24);
         if (c[1] < 8 || c[1] > size - at) return NO;
-        if (c[0] == 0x2c) return c[4] != 0;                 // LC_ENCRYPTION_INFO_64, cryptid
+        if (c[0] == 0x2c) encrypted = c[4] != 0;            // LC_ENCRYPTION_INFO_64, cryptid
+        if (c[0] == 0x32) *built = c[3];                    // LC_BUILD_VERSION
+        if (c[0] == 0x25) *built = c[2];                    // LC_VERSION_MIN_IPHONEOS
         at += c[1];
     }
-    return NO;
+    return encrypted;
 }
+static BOOL encoreEncrypted(NSString *program) { uint32_t built; return encoreProgram(program, &built); }
 
 // Why encore-patch could not adapt the app, if it is still as the App Store delivered it.
 static NSString *encoreFailure(NSString *app, NSString *state) {
@@ -52,10 +57,12 @@ static BOOL encoreWaits(NSString *app, NSString *state, NSString *marks) {
     NSString *minimum = info[@"MinimumOSVersion"], *program = info[@"CFBundleExecutable"], *identifier = info[@"CFBundleIdentifier"];
     for (id value in @[minimum ?: @0, program ?: @0, identifier ?: @0]) if (![value isKindOfClass:NSString.class]) return NO;
     if (minimum.intValue >= 26 || [identifier hasPrefix:@"com.apple."]) return NO;      // as in automaticPass
-    BOOL encrypted = encoreEncrypted([app stringByAppendingPathComponent:program]);
+    uint32_t built; BOOL encrypted = encoreProgram([app stringByAppendingPathComponent:program], &built);
     // Installed from decrypt.day: not encrypted, but marked until it is signed again (waitingMark in patcher/main.mm).
     // The mark names the copy that is being replaced, if there is one.
     NSString *replaced = [NSString stringWithContentsOfFile:[marks stringByAppendingPathComponent:identifier] encoding:NSUTF8StringEncoding error:nil];
     if (!encrypted && replaced && ![plain(replaced) isEqual:plain(app)]) return YES;
+    // As needsNewer in patcher/main.mm: Info.plist may ask for more than the program does.
+    if (built && [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){built >> 16, built >> 8 & 255, built & 255}]) return NO;
     return encrypted && minimum.intValue >= 17;
 }
