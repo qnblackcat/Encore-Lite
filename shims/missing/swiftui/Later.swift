@@ -99,13 +99,18 @@ extension SceneStorage {
 
 // MARK: - Observable objects of the focused view, for menus
 
-private struct EncoreFocusedModel<Model: AnyObject>: FocusedValueKey { typealias Value = Model }
-private struct EncoreModelType<Model: AnyObject>: Hashable {}
+private struct EncoreFocusedModel<Model>: FocusedValueKey { typealias Value = Model }
+private struct EncoreModelType<Model>: Hashable {}
 extension FocusedValues {
-    fileprivate subscript<Model: AnyObject>(encoreModel type: EncoreModelType<Model>) -> Model? {
+    fileprivate subscript<Model>(encoreModel type: EncoreModelType<Model>) -> Model? {
         get { self[EncoreFocusedModel<Model>.self] }
         set { self[EncoreFocusedModel<Model>.self] = newValue }
     }
+}
+// SwiftUI's own focusedValue and focusedSceneValue for an object compile into the app and ask for this key there.
+@available(iOS 17.0, *)
+extension Observable {
+    public static var focusedValueKey: WritableKeyPath<FocusedValues, Self?> { \FocusedValues.[encoreModel: EncoreModelType<Self>()] }
 }
 @available(iOS 17.0, *)
 extension FocusedValue {
