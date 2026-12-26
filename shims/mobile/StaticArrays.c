@@ -25,7 +25,9 @@ typedef struct { const void *value; size_t state; } MetadataResponse;
 
 extern const char encoreStaticArrayMeta[] __asm__("_$ss20__StaticArrayStorageCN");
 
-enum { kImmortalRefcountHigh = 0x80000004, kHeaderWords = 4 };
+// The refcount is written into the object, or, in an app that also runs on older systems, bound to __swiftImmortalRefCount, which
+// the compatibility library defines with two more bits set (scripts/build_missing.py).
+enum { kImmortalRefcountHigh = 0x80000004, kBoundRefcountHigh = 0xe0000004, kHeaderWords = 4 };
 
 static const void *typedStorage(const void *elementMetadata) {
     static MetadataResponse (*getGeneric)(size_t, const void *const *, const void *);
@@ -91,7 +93,7 @@ static void retypeSection(uint64_t *words, size_t nwords, const void *meta[4]) {
     for (size_t i = 0; i + kHeaderWords <= nwords; i++) {
         if (words[i] != (uint64_t)(uintptr_t)encoreStaticArrayMeta) continue;
         uint64_t refcount = words[i + 1], count = words[i + 2], capacity = words[i + 3] >> 1;
-        if ((refcount >> 32) != kImmortalRefcountHigh || count == 0 || count > capacity || capacity > (1u << 24)) continue;
+        if (((refcount >> 32) != kImmortalRefcountHigh && (refcount >> 32) != kBoundRefcountHigh) || count == 0 || count > capacity || capacity > (1u << 24)) continue;
         const uint64_t *elements = words + i + kHeaderWords;
         ElementKind kind = kUnknown;
         if (i + kHeaderWords + count * 2 <= nwords && isStringArray(elements, count)) kind = kString;

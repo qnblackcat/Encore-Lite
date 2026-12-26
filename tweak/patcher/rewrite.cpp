@@ -171,6 +171,21 @@ void stubUse(const Bytes &d, std::set<uint32_t> &only, std::set<uint32_t> &used)
     for (int64_t s : direct) note(s, false);
 }
 
+// The load commands of Swift libraries this iOS lacks, from which nothing has to be there. A system library that is only linked
+// stops dyld as surely as a missing symbol, and leaves no symbol to find it by: Teams links the overlays that iOS 18 split off
+// libswiftDarwin and takes nothing from them.
+std::vector<uint64_t> unneeded(const Bytes &d, const std::vector<Import> &imports, ExportSource &sys) {
+    std::set<uint32_t> needed;
+    for (auto &e : imports) if (!e.weak) needed.insert((uint32_t)e.ordinal);
+    std::vector<uint64_t> out; uint32_t ordinal = 0;
+    eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
+        if (!isLoad(cmd) || needed.count(++ordinal) || cmd != LC_DYLIB) return;
+        const std::string path = cstring(d, at + load<uint32_t>(d, at + 8));
+        if (starts(path, "/usr/lib/swift/") && !sys.listed(path) && !sys.ships(path)) out.push_back(at);
+    });
+    return out;
+}
+
 } // namespace
 
 std::string encore_library_leaf(const std::string &path) {
@@ -519,6 +534,7 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
                 setOrdinal(data, now.entries[i], compat); report.standIns++;
             }
         }
+        for (uint64_t at : unneeded(data, encore_parse_imports(data).entries, sys)) store<uint32_t>(data, at, LC_WEAK);
     } catch (const std::runtime_error &) {}                  // leave those imports as they are
     return data;
 }
@@ -597,6 +613,7 @@ bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const
         info = encore_parse_imports(original);
     } catch (const std::runtime_error &) { return false; }
     try { for (auto &e : encore_parse_reexports(original)) info.entries.push_back(std::move(e)); } catch (const std::runtime_error &) {}
+    if (!unneeded(original, info.entries, sys).empty()) return true;
     auto known = [](const std::map<std::string, std::unordered_set<std::string>> &m, const std::string &leaf, const std::string &n) {
         auto it = m.find(leaf); return it != m.end() && it->second.count(n) != 0;
     };
