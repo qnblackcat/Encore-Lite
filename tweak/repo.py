@@ -95,7 +95,8 @@ def main():
     for deb in sorted((OUT / 'debs').iterdir()):
         data, text = deb.read_bytes(), control(deb).rstrip('\n')
         if text.startswith('Package: dev.px86.encore-lite\n'):
-            version = next(line[9:] for line in text.splitlines() if line.startswith('Version: '))
+            own = next(line[9:] for line in text.splitlines() if line.startswith('Version: '))
+            version = max(version, own, key=lambda v: [int(n) for n in v.split('.') if n])          # 0.4.13 is after 0.4.9
         entries.append('%s\nFilename: debs/%s\nSize: %d\nMD5sum: %s\nSHA256: %s\n'
                        % (text, deb.name, len(data), hashlib.md5(data).hexdigest(), hashlib.sha256(data).hexdigest()))
     packages = '\n'.join(entries).encode()
