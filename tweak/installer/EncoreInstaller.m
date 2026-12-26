@@ -1,7 +1,8 @@
 // EncoreInstaller: let iOS 16 download and install apps that require iOS 17 or 18.
 //
 // Loaded into installd and its helpers, where the installer compares an app's minimum version with the system's, and
-// into appstored, where the App Store tells Apple which version to send. Apps from Apple are left alone.
+// into appstored, where the App Store tells Apple which version to send. Apps from Apple are left alone. Also loaded into
+// the App Store itself, whose pages compare an app's minimum version with the system's.
 // Create /private/var/tmp/encore-installer.off to get the system's own behaviour back.
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
@@ -146,10 +147,34 @@ static void hookStore(void) {
     }
 }
 
+// ------------------------------------------------------------------------------------------------- store pages
+
+static NSInteger number(id value) {     // a JSValue
+    SEL s = sel_registerName("toInt32");
+    if ([value respondsToSelector:s]) return ((int32_t (*)(id, SEL))objc_msgSend)(value, s);
+    return [value respondsToSelector:@selector(integerValue)] ? [value integerValue] : NSIntegerMax;
+}
+
+// The scripts behind the store's pages ask the host whether the system is new enough for an app, and put a banner on its
+// page when it is not. Only they get the newer answer: the App Store's own code goes on seeing the real version.
+static void hookPages(void) {
+    dlopen("/System/Library/PrivateFrameworks/JetEngine.framework/JetEngine", RTLD_LAZY);
+    NSArray<NSString *> *newest = [kVersion componentsSeparatedByString:@"."];
+    const NSInteger newestMajor = newest[0].integerValue, newestMinor = newest[1].integerValue;
+    SEL s = sel_registerName("isOSAtLeast:::");
+    __block IMP old = NULL;
+    old = hook(objc_getClass("JetEngine.JSHostObject"), sel_getName(s), ^BOOL(id self, id major, id minor, id patch) {
+        if (((BOOL (*)(id, SEL, id, id, id))old)(self, s, major, minor, patch)) return YES;
+        const NSInteger wanted = number(major);
+        return enabled() && (wanted < newestMajor || (wanted == newestMajor && number(minor) <= newestMinor));
+    });
+}
+
 __attribute__((constructor)) static void start(void) {
     @autoreleasepool {
         if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 16) return;
-        hookInstaller();
+        if (!strcmp(getprogname(), "AppStore")) hookPages();
+        else hookInstaller();
         if (!strcmp(getprogname(), "appstored")) hookStore();
         os_log(OS_LOG_DEFAULT, "EncoreInstaller: loaded in %{public}s", getprogname());
     }

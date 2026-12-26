@@ -6,7 +6,7 @@ PATH="@ROOT@/usr/bin:@ROOT@/bin:@ROOT@/usr/sbin:@ROOT@/sbin:$PATH"
 mkdir -p @ROOT@/var/log
 # An app that failed three times is left alone. This version may do better.
 rm -f @STATE@/failures.plist
-for name in installd appstored installcoordinationd com.apple.MobileInstallationHelperService; do
+for name in installd appstored AppStore installcoordinationd com.apple.MobileInstallationHelperService; do
     killall -9 "$name" 2>/dev/null
 done
 for job in dev.encore.widget-memory dev.encore.patch; do

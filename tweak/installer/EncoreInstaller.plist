@@ -8,6 +8,7 @@
     <array>
       <string>com.apple.mobile.installd</string>
       <string>com.apple.appstored</string>
+      <string>com.apple.AppStore</string>
       <string>com.apple.installcoordinationd</string>
       <string>com.apple.MobileInstallationHelperService</string>
     </array>
@@ -15,6 +16,7 @@
     <array>
       <string>installd</string>
       <string>appstored</string>
+      <string>AppStore</string>
       <string>installcoordinationd</string>
       <string>com.apple.MobileInstallationHelperService</string>
     </array>
