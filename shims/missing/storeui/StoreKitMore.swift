@@ -70,4 +70,18 @@ extension StoreKit.Transaction {
     }
 }
 
+// Storefront.currency is StoreKit's own from iOS 18.4 on. Without it an app gets a stand-in that leaves the result unwritten,
+// and takes what is in memory there for a currency (Meta AI ends after signing in). A storefront has its country as three
+// letters here, so the currency is that of the region, which Locale knows by its two letters.
+@_silgen_name("uloc_getISO3Country") private func iso3Country(_ locale: UnsafePointer<CChar>) -> UnsafePointer<CChar>
+
+extension Storefront {
+    @_silgen_name("$s8StoreKit10StorefrontV8currency10Foundation6LocaleV8CurrencyVSgvg")
+    public func encoreCurrency() -> Locale.Currency? {
+        let country = countryCode
+        guard let region = NSLocale.isoCountryCodes.first(where: { String(cString: iso3Country("_" + $0)) == country }) else { return nil }
+        return Locale(identifier: "en_" + region).currency
+    }
+}
+
 extension ExternalPurchase { public static var canPresent: Bool { get async { false } } }

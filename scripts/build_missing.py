@@ -315,6 +315,7 @@ def compile_objects(work, modern=False):
             sw('Encore' + source, ['frameworks/%s.swift' % source], source + '.o', abi, flags, extra=checks_off + noauto)
         sw('EncorePhotosPickerStyle', ['frameworks/PhotosPickerStyle.swift'], 'PhotosPickerStyle.o', '_PhotosUI_SwiftUI',
            extra=(*checks_off, *noauto, '-import-objc-header', str(SRC / 'frameworks/PhotosPicker.h')))
+        sw('EncorePhotosPickerSelection', ['frameworks/PhotosPickerSelection.swift'], 'PhotosPickerSelection.o', extra=(*checks_off, *noauto))
         c('frameworks/PhotosPickerCases.s')
     sw('EncoreAppIntentsAdditions', ['frameworks/AppIntents.swift'], 'AppIntents.o', 'AppIntents')
     for source in ('VisionBridge.m', 'RoomPlanView.c', 'AuthenticationServicesCompat.m'):

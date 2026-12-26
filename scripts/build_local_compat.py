@@ -258,7 +258,7 @@ def compile_all(work, *, mobile=False, diagnostics=()):
          '-Wl,-undefined,dynamic_lookup', '-Wl,-not_for_dyld_shared_cache', *reexports,
          *(['-Wl,-unexported_symbols_list,foundation.unexport'] if mobile else []),
          '-o', 'compat.dylib', SHIMS / 'runtime/compat.c', SHIMS / 'subviews/Traits.c', 'stubs.s',
-         *objects, *([*AUDIO_LINK, '-lc++', '-I', work, '-DENCORE_WIDGET_BINDINGS'] if mobile else []), '-L' + str(sdk / 'usr/lib/swift'), '-lswiftCore', '-lswiftDispatch', '-lswift_Concurrency'])
+         *objects, *([*AUDIO_LINK, '-licucore', '-lc++', '-I', work, '-DENCORE_WIDGET_BINDINGS'] if mobile else []), '-L' + str(sdk / 'usr/lib/swift'), '-lswiftCore', '-lswiftDispatch', '-lswift_Concurrency'])
     result = work / 'compat.dylib'
     target_platform(result, device=True)
     if mobile:
