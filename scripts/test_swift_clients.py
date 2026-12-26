@@ -35,7 +35,7 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'section': 'mobile/ExpandedSection.swift', 'encore-section': 'mobile/ExpandedSection.swift',
            'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift',
            'url-parts': 'mobile/URLParts.swift', 'system-url-parts': 'mobile/URLParts.swift',
-           'plots': 'mobile/Plots.swift', 'shortcuts': 'intents/Shortcuts.swift'}
+           'plots': 'mobile/Plots.swift', 'sync-engine': 'mobile/SyncEngine.swift', 'shortcuts': 'intents/Shortcuts.swift'}
 
 
 def lines(*cmd):
@@ -116,6 +116,12 @@ def build(work, name, sdk, symbols, link):
         if not any('8LinePlotV' in s for s in selected) or not any('8AreaPlotV' in s for s in selected):
             raise ValueError('Expected both plots')
         cc += ['-Xlinker', '-weak_framework', '-Xlinker', 'Charts']
+    if name == 'sync-engine':
+        own = set(lines('nm', '-gjU', ROOT / 'build/mobile' / LIB))
+        engine = {s for s in imports if '12CKSyncEngineC' in s or '20CKSyncEngineDelegate' in s}
+        if len(engine) < 40 or not engine <= own:
+            raise ValueError(f'{len(engine)} names of the sync engine, not in the library: {engine - own}')
+        selected |= engine
     if name == 'url-parts':
         # iOS 16 has these; forced.txt gives apps ours. The other client asks the system the same (iOS 16.7, or it ends).
         selected |= imports & set((ROOT / 'shims/mobile/forced.txt').read_text().split())

@@ -18,7 +18,7 @@ HALF = re.compile(r'\t(?!fcvt\w*\t|ldr|str|ldp|stp|mov|umov|ins|dup)f\w+\t[^\n]*
 
 
 def check(path):
-    text = subprocess.run(['xcrun', 'llvm-objdump', '-d', '--no-show-raw-insn', '--arch-name=arm64', str(path)], capture_output=True, text=True).stdout
+    text = subprocess.run(['xcrun', 'llvm-objdump', '-d', '--no-show-raw-insn', '--arch-name=arm64', str(path)], capture_output=True, text=True, errors='replace').stdout
     found, function = {}, '?'
     for line in text.splitlines():
         if line.endswith('>:'):
