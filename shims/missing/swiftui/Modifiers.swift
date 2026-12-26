@@ -4,25 +4,8 @@ import UIKit
 
 // MARK: - Popovers and search
 
-// In a compact width, iOS 16 shows every popover as a sheet, so that is what is presented here: the SDK only
-// offers this library `popover` through an inlined form that calls popoverCore itself. The arrow edges and
-// detachability have no meaning for a sheet.
+// popoverCore: Popover.c and Popover.s beside this file.
 extension View {
-    @available(iOS 17.0, *)
-    public func popoverCore<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor,
-                                           arrowEdges: Edge.Set?, isDetachable: Bool,
-                                           @ViewBuilder content: @escaping () -> Content) -> some View {
-        sheet(isPresented: isPresented, content: content)
-    }
-
-    @available(iOS 17.0, *)
-    public func popoverCore<Item: Identifiable, Content: View>(item: Binding<Item?>,
-                                                               attachmentAnchor: PopoverAttachmentAnchor,
-                                                               arrowEdges: Edge.Set?,
-                                                               @ViewBuilder content: @escaping (Item) -> Content) -> some View {
-        sheet(item: item, content: content)
-    }
-
     @available(iOS 17.0, *)
     public func searchPresentationToolbarBehavior(_ behavior: SearchPresentationToolbarBehavior) -> some View { self }
 }

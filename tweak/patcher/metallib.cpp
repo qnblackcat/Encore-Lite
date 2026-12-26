@@ -767,6 +767,11 @@ void stripAttributes(Item *mod) {
                     keep = okText.count(text(Ops(all.begin() + i + 1, all.begin() + j)));
                     end = j + 1;
                     if (k == 4) { while (all.at(end) != 0) end++; end++; }
+                } else if (k == 5 || k == 6) {          // an attribute with a type, which older compilers left out: it is what the pointer has
+                    const u64 kind = all.at(i + 1); end = i + (k == 6 ? 3 : 2);
+                    if (kind == 3 || kind == 29) { out.insert(out.end(), {0, kind}); keep = false; }       // byval (arrays of textures), sret
+                    else if (kind == 77) keep = false;                                                   // elementtype
+                    else fail("attribute with a type");
                 } else fail("attribute kind");
                 if (keep) out.insert(out.end(), all.begin() + i, all.begin() + std::min(end, all.size()));
                 i = end;

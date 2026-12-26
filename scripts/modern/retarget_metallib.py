@@ -910,6 +910,11 @@ def strip_attrs(mod):
                         while ops[end] != 0: end += 1
                         end += 1
                     keep = key in OK_STR; seg = ops[i:end]; i = end
+                elif k in (5, 6):       # with a type, which older compilers left out: it is what the pointer has
+                    kind = ops[i + 1]; i += 3 if k == 6 else 2
+                    if kind in (3, 29): keep = True; seg = [0, kind]        # byval (arrays of textures), sret
+                    elif kind == 77: keep = False                           # elementtype
+                    else: raise ValueError('attr %d with a type' % kind)
                 else:
                     raise ValueError('attr kind %d' % k)
                 if keep: out += seg

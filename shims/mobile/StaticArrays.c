@@ -10,8 +10,8 @@
 // Strings or 8-byte numbers as object pointers.
 //
 // At image load, find each static array object in a rewritten image, infer its
-// element type from its contents (String, Int or Double; anything else is left
-// alone) and point its class at the matching _ContiguousArrayStorage<Element>.
+// element type from its contents (String, Int, Double or Float; anything else is
+// left alone) and point its class at the matching _ContiguousArrayStorage<Element>.
 #include "CompatLibrary.h"
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -25,9 +25,10 @@ typedef struct { const void *value; size_t state; } MetadataResponse;
 
 extern const char encoreStaticArrayMeta[] __asm__("_$ss20__StaticArrayStorageCN");
 
+enum { kHeaderWords = 4 };
 // The refcount is written into the object, or, in an app that also runs on older systems, bound to __swiftImmortalRefCount, which
 // the compatibility library defines with two more bits set (scripts/build_missing.py).
-enum { kImmortalRefcountHigh = 0x80000004, kBoundRefcountHigh = 0xe0000004, kHeaderWords = 4 };
+static bool isImmortal(uint64_t refcount) { return refcount >> 32 == 0xe0000004 || refcount >> 32 == 0x80000004; }
 
 static const void *typedStorage(const void *elementMetadata) {
     static MetadataResponse (*getGeneric)(size_t, const void *const *, const void *);
@@ -60,7 +61,7 @@ static bool looksLikeString(const uint64_t *e) {
     return discriminator == 0xE;
 }
 
-typedef enum { kUnknown, kString, kInt, kDouble } ElementKind;
+typedef enum { kUnknown, kString, kInt, kDouble, kFloat, kKinds } ElementKind;
 
 static bool isStringArray(const uint64_t *elements, uint64_t count) {
     for (uint64_t i = 0; i < count; i++)
@@ -84,20 +85,38 @@ static ElementKind numericKind(const uint64_t *elements, uint64_t count) {
     return kUnknown;
 }
 
+// Elements of 4 bytes, for arrays numericKind does not know. All are plausible Floats, the padding is zero, and a pointer follows (the
+// next static object): the elements of an array of points or other structures would go on there.
+static bool isFloatArray(const uint64_t *elements, uint64_t count, uint64_t wordsLeft) {
+    const uint64_t words = (count + 1) / 2;
+    if (words >= wordsLeft) return false;
+    const uint32_t *values = (const uint32_t *)elements;
+    bool anyNonzero = false;
+    for (uint64_t i = 0; i < count; i++) {
+        if (!values[i]) continue;
+        unsigned exponent = (values[i] >> 23) & 0xff;
+        if (exponent < 0x60 || exponent > 0x98) return false;
+        anyNonzero = true;
+    }
+    if (!anyNonzero || ((count & 1) && values[count])) return false;
+    return elements[words] >= 0x100000000ULL && elements[words] < (1ULL << 40);
+}
+
 static void makeWritable(void *address) {
     vm_address_t page = (vm_address_t)address & ~(vm_address_t)0x3fff;
     vm_protect(mach_task_self(), page, 0x4000, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
 }
 
-static void retypeSection(uint64_t *words, size_t nwords, const void *meta[4]) {
+static void retypeSection(uint64_t *words, size_t nwords, const void *meta[kKinds]) {
     for (size_t i = 0; i + kHeaderWords <= nwords; i++) {
         if (words[i] != (uint64_t)(uintptr_t)encoreStaticArrayMeta) continue;
         uint64_t refcount = words[i + 1], count = words[i + 2], capacity = words[i + 3] >> 1;
-        if (((refcount >> 32) != kImmortalRefcountHigh && (refcount >> 32) != kBoundRefcountHigh) || count == 0 || count > capacity || capacity > (1u << 24)) continue;
+        if (!isImmortal(refcount) || count == 0 || count > capacity || capacity > (1u << 24)) continue;
         const uint64_t *elements = words + i + kHeaderWords;
         ElementKind kind = kUnknown;
         if (i + kHeaderWords + count * 2 <= nwords && isStringArray(elements, count)) kind = kString;
         else if (i + kHeaderWords + count <= nwords) kind = numericKind(elements, count);
+        if (kind == kUnknown && isFloatArray(elements, count, nwords - i - kHeaderWords)) kind = kFloat;
         if (kind == kUnknown || !meta[kind]) continue;
         makeWritable(&words[i]);
         words[i] = (uint64_t)(uintptr_t)meta[kind];
@@ -117,10 +136,11 @@ static void retypeStaticArrays(const struct mach_header *header, intptr_t slide)
     }
     if (!usesCompat) return;
 
-    const void *meta[4] = {0};
+    const void *meta[kKinds] = {0};
     meta[kString] = typedStorage(coreMetadata("$sSSN"));
     meta[kInt] = typedStorage(coreMetadata("$sSiN"));
     meta[kDouble] = typedStorage(coreMetadata("$sSdN"));
+    meta[kFloat] = typedStorage(coreMetadata("$sSfN"));
 
     lc = (const void *)(mh + 1);
     for (uint32_t i = 0; i < mh->ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize)) {

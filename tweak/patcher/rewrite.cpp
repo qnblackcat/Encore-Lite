@@ -380,7 +380,7 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
     auto missingHere = [&](const Import &e, const std::string &leaf, bool overlay) {
         const std::string &path = e.library, &n = e.name;
         if (overlay || absentFramework(path) || kUnmapped.count(leaf) || known(found.missing, leaf, n) || S.catalog.count(leaf + "\t" + n)) return true;
-        return (starts(path, "/System/Library/") || starts(path, "/usr/lib/swift/")) && sys.listed(path) && !sys.has(path, n) &&
+        return isSystem(path) && sys.listed(path) && !sys.has(path, n) &&
                !S.splitOverlaySymbols.count(n);
     };
     // A symbol its iOS 16 library lacks but a Swift overlay exports: newer systems moved overlay code into frameworks.

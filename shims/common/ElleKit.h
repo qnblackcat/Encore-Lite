@@ -3,8 +3,10 @@
 #pragma once
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -21,9 +23,19 @@ static inline void *encoreOpenHookLibrary(const char *root) {
     return NULL;
 }
 
+// On RootHide with iOS 16.3 the name led to data (issue 37). Calling that ends the app; without hooks most of it works.
+static inline int encoreIsCode(const void *address) {
+    vm_address_t at = (vm_address_t)address; vm_size_t size = 0; natural_t depth = 64;
+    vm_region_submap_info_data_64_t info; mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+    if (vm_region_recurse_64(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&info, &count)) return 1;     // not known
+    return at <= (vm_address_t)address && (info.protection & VM_PROT_EXECUTE) != 0;
+}
+
 static inline EncoreHookFunction encoreHookFunction(void) {
     static EncoreHookFunction found;
     if (found) return found;
+    // encore-patch only looks up names in these libraries. A jailbreak may not let it change system code, and ElleKit then crashed (issue 26).
+    if (!strcmp(getprogname(), "encore-patch")) return NULL;
     if (!access("/private/var/tmp/encore-no-hooks", F_OK)) return NULL;     // diagnostic: as in an app without tweak injection
     void *kit = encoreOpenHookLibrary("");
     if (!kit) kit = encoreOpenHookLibrary("/var/jb");
@@ -41,6 +53,7 @@ static inline EncoreHookFunction encoreHookFunction(void) {
         }
     }
     // Loaded already, whatever its name is.
-    found = (EncoreHookFunction)(kit ? dlsym(kit, "MSHookFunction") : dlsym(RTLD_DEFAULT, "MSHookFunction"));
+    void *function = kit ? dlsym(kit, "MSHookFunction") : dlsym(RTLD_DEFAULT, "MSHookFunction");
+    if (function && encoreIsCode(function)) found = (EncoreHookFunction)function;
     return found;
 }

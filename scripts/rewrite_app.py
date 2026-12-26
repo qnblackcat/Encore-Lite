@@ -489,7 +489,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         lib_path = ord_libs[ent['libord'] - 1]
         # The text-based stubs of the iOS 16 libraries are the ground truth for what exists, so a
         # re-run does not depend on a probe of an app that an earlier run already rewrote.
-        absent_in_tbd = (lib_path.startswith(('/System/Library/', '/usr/lib/swift/'))
+        absent_in_tbd = (lib_path.startswith(('/System/', '/usr/lib/'))
                          and bool(ios16_exports(lib_path)) and name not in ios16_exports(lib_path)
                          and name not in SPLIT_OVERLAY_SYMBOLS)
         missing_here = ((leaf, name) in catalog or leaf in UNMAPPED_LIBS or
@@ -632,7 +632,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         lib_path = ord_libs[ent['libord'] - 1]
         # The text-based stubs of the iOS 16 libraries are the ground truth for what exists, so a
         # re-run does not depend on a probe of an app that an earlier run already rewrote.
-        absent_in_tbd = (lib_path.startswith(('/System/Library/', '/usr/lib/swift/'))
+        absent_in_tbd = (lib_path.startswith(('/System/', '/usr/lib/'))
                          and bool(ios16_exports(lib_path)) and name not in ios16_exports(lib_path)
                          and name not in SPLIT_OVERLAY_SYMBOLS)
         missing_here = ((leaf, name) in catalog or leaf in UNMAPPED_LIBS or

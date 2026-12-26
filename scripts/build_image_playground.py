@@ -27,7 +27,7 @@ def build(work):
     lib = work / LIB
     run(*swift, '-target', 'arm64-apple-ios16.0-macabi', '-enable-library-evolution',
         '-module-name', LIB, '-emit-module', '-emit-module-path', work / (LIB + '.swiftmodule'),
-        '-emit-library', ROOT / 'shims/image-playground/Availability.swift',
+        '-emit-library', *sorted((ROOT / 'shims/image-playground').glob('*.swift')),
         '-Xlinker', '-headerpad_max_install_names', '-Xlinker', '-install_name',
         '-Xlinker', '@loader_path/' + LIB, '-o', lib)
     test = work / 'playground-client'

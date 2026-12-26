@@ -338,7 +338,10 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
     if (valid) {
         const char *names = (const char *)data + h->symbols_offset;
         size_t nbytes = length - h->symbols_offset;
-        bool ownsStorage = false, usesExpansion = false;
+        bool ownsStorage = false;
+        // Code built for iOS 17 or later has the four fields of its Section compiled in, whether or not it names the expansion initializer.
+        // Code built for an earlier iOS asks for the version itself and has the three fields of iOS 16 here (Instagram).
+        const bool usesExpansion = !extension && l.minimum >= 0x110000;
         // Literal array metadata lives in __const, outside the GOT. A
         // strong two-level reference to this exact provider is sufficient.
         uintptr_t *values = NULL;
@@ -358,13 +361,6 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
                 }
             }
             if (extension) continue;
-            const char create[] = LEGACY_SECTION SECTION_CREATE;
-            // A weak initializer can still name SwiftUI, or already name
-            // Encore when the client links the compatibility provider.
-            // Code built for an earlier iOS than 17 asks for the version itself and has the three fields of iOS 16 here (Instagram).
-            if (l.minimum >= 0x110000 && entry.weak_import && (entry.lib_ordinal == l.swiftUI || entry.lib_ordinal == l.encore) &&
-                sizeof(create) <= nbytes - entry.name_offset &&
-                !memcmp(names + entry.name_offset, create, sizeof(create))) usesExpansion = true;
             if (entry.lib_ordinal != l.encore || entry.weak_import) continue;
             const char storage[] = "_$ss20__StaticArrayStorageCN";
             if (sizeof(storage) <= nbytes - entry.name_offset &&

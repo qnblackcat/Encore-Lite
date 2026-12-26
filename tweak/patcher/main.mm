@@ -73,8 +73,6 @@ static NSString *jailbreakRoot() {
     return root;
 }
 static NSString *jailbreakPath(NSString *path) { return [jailbreakRoot() stringByAppendingString:path]; }
-// How a tool of the jailbreak has to be told about a file.
-static NSString *forTool(NSString *path) { return ENCORE_JAILBREAK == ENCORE_ROOTHIDE ? [@"/rootfs" stringByAppendingString:path] : path; }
 
 // Backups and what was patched. On the volume of the apps, so that the kept files share their storage.
 static NSString *const kState = ENCORE_JAILBREAK == ENCORE_ROOTLESS ? @"/var/root/Library/encore-lite" : jailbreakPath(@"/var/lib/encore-lite");
@@ -701,15 +699,21 @@ static void putBack(const App &a, NSDictionary *record) {
 }
 static bool describes(NSDictionary *record, const App &a) { return [a.path isEqual:record[@"path"]] && [a.version isEqual:record[@"version"]]; }
 
-static void writeSigned(std::vector<Change> &changes, NSString *folder, NSString *work) {
+static NSString *const kEntitlements = @".encore-entitlements";
+static void writeSigned(std::vector<Change> &changes, NSString *folder) {
     for (auto &c : changes) @autoreleasepool {
         NSString *path = [folder stringByAppendingPathComponent:c.path];
         if (!c.stored) keep(c, folder);
         if (!c.signing.entitlements) continue;
-        NSString *plist = [work stringByAppendingPathComponent:@"entitlements.plist"];
-        [c.signing.entitlements writeToFile:plist atomically:NO];
+        // Both files by their names alone, from their folder: on RootHide a whole path depends on a link in the jailbreak's folder, and one
+        // phone signed nothing any more ("entitlements.plist: No such file", issue 35).
+        NSString *plist = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:kEntitlements]; NSError *error = nil;
+        if (![c.signing.entitlements writeToFile:plist options:0 error:&error]) fail(@"cannot write %@: %@", kEntitlements, error.localizedDescription);
         NSString *identifier = c.signing.identifier.length ? c.signing.identifier : c.path.lastPathComponent;
-        if (run(@[kSigner, [@"-S" stringByAppendingString:forTool(plist)], @"-Cadhoc", [@"-I" stringByAppendingString:identifier], forTool(path)])) fail(@"cannot sign %@", c.path);
+        if (chdir(path.stringByDeletingLastPathComponent.fileSystemRepresentation)) fail(@"cannot sign %@: %s", c.path, strerror(errno));
+        const int status = run(@[kSigner, [@"-S" stringByAppendingString:kEntitlements], @"-Cadhoc", [@"-I" stringByAppendingString:identifier], [@"./" stringByAppendingString:path.lastPathComponent]]);
+        chdir("/"); unlink(plist.fileSystemRepresentation);
+        if (status) fail(@"cannot sign %@ (%d)", c.path, status);
     }
 }
 
@@ -760,7 +764,7 @@ static void updateApp(const App &a, NSDictionary *record, const RewriteSettings 
         }
         if (changes.size() > changed.count) [changed addObject:a.executable];
         [names addObject:a.executable];
-        writeSigned(changes, next, work);
+        writeSigned(changes, next);
 
         NSMutableDictionary *entry = [record mutableCopy]; NSString *file = [folder stringByAppendingPathComponent:@"record.plist"];
         NSMutableArray *embedded = [NSMutableArray arrayWithArray:record[@"embedded"] ?: @[]];
@@ -926,7 +930,7 @@ static void patchApp(const App &a, bool settle = false) {
         NSMutableArray *names = [NSMutableArray array];
         for (auto &c : changes) if (![c.path isEqual:a.executable]) [names addObject:c.path];
         [names addObject:a.executable];
-        writeSigned(changes, copy, work);
+        writeSigned(changes, copy);
 
         // Keep the App Store files, then swap. The record is complete before the first file changes.
         NSString *record = recordFolder(a.identifier), *originals = [record stringByAppendingPathComponent:@"originals"];

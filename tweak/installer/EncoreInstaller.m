@@ -173,7 +173,8 @@ static void hookPages(void) {
 __attribute__((constructor)) static void start(void) {
     @autoreleasepool {
         if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 16) return;
-        if (!strcmp(getprogname(), "AppStore")) hookPages();
+        // Not while the App Store is still being loaded: EncoreStore.m says why.
+        if (!strcmp(getprogname(), "AppStore")) dispatch_async(dispatch_get_main_queue(), ^{ hookPages(); });
         else hookInstaller();
         if (!strcmp(getprogname(), "appstored")) hookStore();
         os_log(OS_LOG_DEFAULT, "EncoreInstaller: loaded in %{public}s", getprogname());

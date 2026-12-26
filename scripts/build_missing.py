@@ -270,6 +270,8 @@ def compile_objects(work, modern=False):
         c('swiftui/Symbols.s', clang + desk, False, name='swiftui-symbols.o')
         c('swiftui/Styles.s', clang + desk, False, name='swiftui-styles.o')
         c('swiftui/WitnessTables.c')
+        c('swiftui/Popover.c')
+        c('swiftui/Popover.s', clang + desk, False, name='popover-types.o')
         sw('Symbols', ['frameworks/Symbols.swift'], 'Symbols.o', extra=noauto)
         c('swiftui/UIKitGaps.m')
         (work / 'swiftui-aliases.s').write_text(''.join(
@@ -299,6 +301,12 @@ def compile_objects(work, modern=False):
             sw('Encore' + source, ['../older16/%s.swift' % source], 'older-%s.o' % source, abi, extra=checks_off + noauto)
         c('../older16/Later.c', cdesk, False)
         c('../older16/MusicError.s', clang + desk, False)
+
+    # ---- iOS 17 to 18.4: single functions, also part of the package's EncoreGaps (tweak/helpers) -------------------
+    if not modern:
+        sw('EncoreNewer', ['../newer/Functions.swift'], 'newer.o', extra=checks_off + noauto)
+        compiled(['clang++', '-std=c++17', '-isysroot', sdk, '-target', 'arm64-apple-macosx14.0', '-mcpu=apple-a9', '-O2', '-D_LIBCPP_DISABLE_AVAILABILITY',
+                  '-c', ROOT / 'shims/newer/MemoryResource.cpp', '-o', 'memory-resource.o'], 'memory-resource.o', False)
 
     # ---- other frameworks ---------------------------------------------------------------------------------------
     sw('EncoreVisionSeam', ['frameworks/Vision.swift'], 'Vision.o', 'Vision',

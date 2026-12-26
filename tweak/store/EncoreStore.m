@@ -11,6 +11,7 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 static NSString *const kDecryptDayOn = @"/private/var/tmp/encore-decryptday.on";
@@ -291,9 +292,10 @@ static void hookedLayout(UIView *self, SEL _cmd) {
     }
 }
 
-__attribute__((constructor)) static void start(void) {
+// On the main thread, once the App Store runs. While a library is loaded, this thread holds dyld's lock. Another one that is setting up a class can
+// want that lock, and a message to the same class from here then waits for it forever: the App Store stayed black (issue 47).
+static void begin(void) {
     @autoreleasepool {
-        if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 16) return;
         Class offer = objc_getClass("_TtC8AppStore11OfferButton");
         if (!offer) { os_log(OS_LOG_DEFAULT, "EncoreStore: OfferButton class not found"); return; }
         buttons = [NSHashTable weakObjectsHashTable];
@@ -303,5 +305,12 @@ __attribute__((constructor)) static void start(void) {
         Method lay = class_getInstanceMethod(offer, @selector(layoutSubviews));
         if (lay) origLayout = method_setImplementation(lay, (IMP)hookedLayout);
         os_log(OS_LOG_DEFAULT, "EncoreStore: loaded (decrypt.day=%d, spoofOff=%d)", active(), (int)(access(kSpoofOff.fileSystemRepresentation, F_OK) == 0));
+        refresh();                              // buttons that were laid out before
     }
+}
+
+__attribute__((constructor)) static void start(void) {
+    char version[16] = {0}; size_t size = sizeof version - 1;
+    if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) || strncmp(version, "16.", 3)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ begin(); });
 }
