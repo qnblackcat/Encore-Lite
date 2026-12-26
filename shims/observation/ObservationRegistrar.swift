@@ -34,6 +34,11 @@ private struct ReaderChange: Hashable {
   let key: AnyKeyPath
 }
 
+private struct ReaderDependency: Hashable {
+  let view: UInt64
+  let change: ReaderChange
+}
+
 private let pendingViews = _ManagedCriticalState([ReaderChange: Set<UInt64>]())
 private func scheduleReaders(_ change: ReaderChange, _ readers: Set<UInt64>) {
   let enqueue = pendingViews.withCriticalRegion { pending in
@@ -48,15 +53,17 @@ private func scheduleReaders(_ change: ReaderChange, _ readers: Set<UInt64>) {
         pending = [:]
         return changes
       }
-      var batch = Set<UInt64>()
+      var batch = Set<ReaderDependency>()
       for (change, readers) in changes {
         let current = change.source.table?.withCriticalRegion { $0[change.key] }
-        batch.formUnion(readers.subtracting(current ?? []))
+        for view in readers where current?.contains(view) != true {
+          batch.insert(ReaderDependency(view: view, change: change))
+        }
       }
       guard !batch.isEmpty else { return }
       let ticket = RefreshTicket()
       awaitingViews.withCriticalRegion { waiting in
-        for view in batch { waiting[view] = ticket }
+        for dependency in batch { waiting[dependency] = ticket }
       }
       refreshBatch(batch, ticket: ticket, delays: [100, 300, 900])
     }
@@ -70,15 +77,17 @@ private func scheduleReaders(_ change: ReaderChange, _ readers: Set<UInt64>) {
 // Register before invalidation so a synchronous read can acknowledge it.
 // An older timeout must never consume a newer invalidation of the same view.
 private final class RefreshTicket: Sendable {}
-private let awaitingViews = _ManagedCriticalState([UInt64: RefreshTicket]())
-private func refreshBatch(_ batch: Set<UInt64>, ticket: RefreshTicket, delays: [Int]) {
-  for view in batch { refreshReader(view) }
+private let awaitingViews = _ManagedCriticalState([ReaderDependency: RefreshTicket]())
+private func refreshBatch(_ batch: Set<ReaderDependency>, ticket: RefreshTicket, delays: [Int]) {
+  // One layout can serve multiple pending properties. A partial layout
+  // acknowledges only the properties it actually read.
+  for view in Set(batch.map(\.view)) { refreshReader(view) }
   guard let delay = delays.first else { return }
   DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
-    let stale = awaitingViews.withCriticalRegion { waiting -> Set<UInt64> in
+    let stale = awaitingViews.withCriticalRegion { waiting -> Set<ReaderDependency> in
       let stale = batch.filter { waiting[$0] === ticket }
       if delays.count == 1 {
-        for view in stale { waiting.removeValue(forKey: view) }
+        for dependency in stale { waiting.removeValue(forKey: dependency) }
       }
       return stale
     }
@@ -419,7 +428,11 @@ public struct ObservationRegistrar: Sendable {
     let reader = viewReader()
     if reader != 0 {
       _ = extent.readers.withCriticalRegion { $0[keyPath, default: []].insert(reader) }
-      _ = awaitingViews.withCriticalRegion { $0.removeValue(forKey: reader) }
+      awaitingViews.withCriticalRegion { waiting in
+        guard !waiting.isEmpty else { return }
+        let change = ReaderChange(source: extent.source, key: keyPath)
+        waiting.removeValue(forKey: ReaderDependency(view: reader, change: change))
+      }
     }
     observationLog("read \(Subject.self).\(Member.self) \(keyPath) reader=\(reader) main=\(pthread_main_np())")
     #endif

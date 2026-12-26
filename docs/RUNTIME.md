@@ -42,9 +42,22 @@ ones, so such apps cannot run on this phone.
 - A change to an `@Observable` property invalidates the SwiftUI graph (`shims/mobile/Graph.c`), but nothing
   scheduled the update, so an app that finished loading stayed on its splash screen. `HostingNudge.m` now
   asks every hosting view for a layout pass after an invalidation, and `ObservationRegistrar.swift` re-refreshes a
-  view that has not read its model again after 100, 300 and 900 ms. Diagnostic: with
+  view with successive delays of 100, 300 and 900 ms until it reads the changed property again. A read of a title
+  during sheet presentation cannot acknowledge a pending change to the rows, even on the same model. With
   `/private/var/tmp/encore-log-observation` present, every observed read/write/refresh is appended to
   `/private/var/tmp/encore-observation.txt`.
+- `Group(sections:)` and `ForEach(sections:)` keep explicit sections separate, including headers, footers and
+  intervening ungrouped rows. The bridge reads Encore's own Section directly and uses Swift reflection for native
+  sections. Opaque views with unrecognized fields stay intact. Section IDs are positional.
+  A nested `ForEach(subviews: section.content)` reuses the resolved rows and their IDs. For a nested
+  `Group(subviews:)`, each row publishes its container values again as a SwiftUI trait. Otherwise a filter
+  on those values sees the default for every row and can hide the entire section.
+  A form style can pass `configuration.content` to `ForEach(sections:)` and rebuild each section with
+  `Group(subviews: section.content)`. On iOS 16 that proxy represents the whole form. If the nested group
+  returns a Section, Encore passes the original proxy through to SwiftUI so nested sections remain visible.
+  This skips the group's custom styling and any filtering inside its transform for that specific pattern.
+  `python3 scripts/test_settings.py` compares a settings fixture with native SwiftUI on an Apple silicon Mac running
+  macOS 15 or later and tests the mobile registrar with simulated graph callbacks. It does not run a third-party app.
 - An invalidated view with a property wrapper (`@Environment`, `@Bindable`, ...) is a `DynamicBody`. iOS 16 runs its body only
   if a wrapper changed or it has no value yet, so a changed model did nothing: lists stayed on their loading rows. `Graph.c`
   hooks `AGGraphGetOutputValue` (ElleKit) and answers "no value" once, for that attribute and that kind of rule only. The
